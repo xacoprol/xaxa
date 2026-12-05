@@ -14,7 +14,7 @@
     "db:studio": "prisma studio"
   },
   "engines": {
-    "node": "20.x"
+    "node": "24.x"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
