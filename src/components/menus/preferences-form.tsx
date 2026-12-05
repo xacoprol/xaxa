@@ -40,47 +40,19 @@ const GOAL_SUGGESTIONS = [
 ];
 
 const NOTE_SUGGESTIONS = [
-  "Recetas fáciles, que no dé pereza hacer",
   "Comida del mediodía para llevar en tupper",
   "Comidas para 2 personas",
-  "Batch cooking: lo de la noche aprovecha para el mediodía siguiente",
-  "Sin horno",
-  "Solo sartén, microondas y airfryer",
-  "Máximo 30–40 min entre semana",
-  "Cenas ligeras",
-  "Ingredientes fáciles de encontrar en supermercado",
+  "Lo de la noche aprovecha para el mediodía siguiente",
 ];
 
 /** Palabras clave por sugerencia para detectar si ya está cubierta en las notas. */
 const NOTE_COVER_KEYS: Record<string, string[]> = {
-  "Recetas fáciles, que no dé pereza hacer": [
-    "recetas faciles",
-    "no de pereza",
-    "no de pereza",
-    "no de pereza hacer",
-  ],
   "Comida del mediodía para llevar en tupper": ["tupper", "para llevar"],
   "Comidas para 2 personas": ["2 personas", "para 2", "dos personas"],
-  "Batch cooking: lo de la noche aprovecha para el mediodía siguiente": [
-    "batch cooking",
-    "back cooking",
-    "batchcooking",
+  "Lo de la noche aprovecha para el mediodía siguiente": [
     "aprovechar para el mediodia",
     "aprovecha para el mediodia",
     "lo de la noche",
-  ],
-  "Sin horno": ["sin horno", "no tengo horno", "no hay horno"],
-  "Solo sartén, microondas y airfryer": [
-    "airfryer",
-    "air fryer",
-    "microondas",
-    "sarten",
-  ],
-  "Máximo 30–40 min entre semana": ["30", "40 min", "maximo 30"],
-  "Cenas ligeras": ["cenas ligeras", "cena ligera"],
-  "Ingredientes fáciles de encontrar en supermercado": [
-    "supermercado",
-    "faciles de encontrar",
   ],
 };
 
@@ -115,6 +87,23 @@ function noteAlreadyCovered(notes: string, suggestion: string) {
   }
   return hits >= 2;
 }
+
+const TIME_OPTIONS = [15, 20, 25, 30, 40];
+
+const EQUIPMENT_SUGGESTIONS = [
+  "airfryer",
+  "horno",
+  "microondas",
+  "olla rápida",
+  "robot de cocina",
+];
+
+const NEW_RATIO_OPTIONS = [
+  { value: 10, label: "Casi todo conocido", hint: "1 de cada 10 nuevo" },
+  { value: 30, label: "Equilibrado", hint: "3 de cada 10 nuevos" },
+  { value: 60, label: "Probar cosas", hint: "6 de cada 10 nuevos" },
+  { value: 100, label: "Todo nuevo", hint: "Ignora el recetario" },
+];
 
 const MEALS_OPTIONS = [
   { value: 10, label: "10", hint: "Comida+cena · lun–vie" },
@@ -229,6 +218,10 @@ export function PreferencesForm({
     goal: string | null;
     mealsPerWeek: number;
     extraNotes: string | null;
+    weekdayMaxMins: number;
+    equipment: string[];
+    batchCooking: boolean;
+    newMealsPercent: number;
   } | null;
   onSaved?: () => void;
 }) {
@@ -247,6 +240,19 @@ export function PreferencesForm({
     initial?.mealsPerWeek ?? 14
   );
   const [extraNotes, setExtraNotes] = useState(initial?.extraNotes ?? "");
+  const [weekdayMaxMins, setWeekdayMaxMins] = useState(
+    initial?.weekdayMaxMins ?? 25
+  );
+  const [equipment, setEquipment] = useState<string[]>(
+    initial?.equipment ?? []
+  );
+  const [equipmentCustom, setEquipmentCustom] = useState("");
+  const [batchCooking, setBatchCooking] = useState(
+    initial?.batchCooking ?? true
+  );
+  const [newMealsPercent, setNewMealsPercent] = useState(
+    initial?.newMealsPercent ?? 30
+  );
   const [allergyCustom, setAllergyCustom] = useState("");
   const [dislikeCustom, setDislikeCustom] = useState("");
   const [goalCustom, setGoalCustom] = useState("");
@@ -266,6 +272,10 @@ export function PreferencesForm({
     );
     setMealsPerWeek(initial.mealsPerWeek ?? 14);
     setExtraNotes(initial.extraNotes ?? "");
+    setWeekdayMaxMins(initial.weekdayMaxMins ?? 25);
+    setEquipment(initial.equipment ?? []);
+    setBatchCooking(initial.batchCooking ?? true);
+    setNewMealsPercent(initial.newMealsPercent ?? 30);
   }, [initial]);
 
   const noteHints = useMemo(() => {
@@ -297,6 +307,10 @@ export function PreferencesForm({
         goal: goals.length ? goals.join(", ") : null,
         mealsPerWeek,
         extraNotes: extraNotes.trim() || null,
+        weekdayMaxMins,
+        equipment,
+        batchCooking,
+        newMealsPercent,
       }),
     });
 
@@ -315,6 +329,114 @@ export function PreferencesForm({
 
   return (
     <form onSubmit={onSubmit} className="space-y-7">
+      <div className="space-y-2.5">
+        <div>
+          <p className="text-sm font-medium text-stone-800">
+            Tiempo máximo entre semana
+          </p>
+          <p className="text-xs text-stone-500">
+            Por plato, de lunes a viernes · el fin de semana +20 min
+          </p>
+        </div>
+        <div className="grid grid-cols-5 gap-2">
+          {TIME_OPTIONS.map((mins) => (
+            <button
+              key={mins}
+              type="button"
+              onClick={() => setWeekdayMaxMins(mins)}
+              className={cn(
+                "rounded-xl border px-2 py-2.5 text-center transition",
+                weekdayMaxMins === mins
+                  ? "border-amber-500 bg-amber-50"
+                  : "border-stone-200 bg-white hover:border-amber-300"
+              )}
+            >
+              <p className="font-display text-lg font-semibold text-stone-900">
+                {mins}
+              </p>
+              <p className="text-[11px] text-stone-500">min</p>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <ChipField
+        label="Aparatos que tenéis"
+        hint="Además de sartén y fuego · vacío = sin límite"
+        selected={equipment}
+        suggestions={EQUIPMENT_SUGGESTIONS}
+        onToggle={(v) => setEquipment((prev) => toggleInList(prev, v))}
+        customValue={equipmentCustom}
+        onCustomChange={setEquipmentCustom}
+        customPlaceholder="Otro aparato…"
+      />
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={batchCooking}
+        onClick={() => setBatchCooking((v) => !v)}
+        className={cn(
+          "flex w-full items-center justify-between gap-4 rounded-xl border px-4 py-3 text-left transition",
+          batchCooking
+            ? "border-amber-500 bg-amber-50"
+            : "border-stone-200 bg-white hover:border-amber-300"
+        )}
+      >
+        <span>
+          <span className="block text-sm font-medium text-stone-800">
+            Preparar bases el domingo
+          </span>
+          <span className="block text-xs text-stone-500">
+            1–1,5 h el domingo y entre semana solo montar platos en 10–15 min
+          </span>
+        </span>
+        <span
+          className={cn(
+            "relative h-6 w-11 shrink-0 rounded-full transition",
+            batchCooking ? "bg-amber-500" : "bg-stone-300"
+          )}
+          aria-hidden
+        >
+          <span
+            className={cn(
+              "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all",
+              batchCooking ? "left-[1.375rem]" : "left-0.5"
+            )}
+          />
+        </span>
+      </button>
+
+      <div className="space-y-2.5">
+        <div>
+          <p className="text-sm font-medium text-stone-800">
+            Recetario vs. platos nuevos
+          </p>
+          <p className="text-xs text-stone-500">
+            Los platos con corazón forman vuestro recetario y se repiten por
+            rotación
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {NEW_RATIO_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setNewMealsPercent(opt.value)}
+              className={cn(
+                "rounded-xl border px-3 py-2.5 text-left transition",
+                newMealsPercent === opt.value
+                  ? "border-amber-500 bg-amber-50"
+                  : "border-stone-200 bg-white hover:border-amber-300"
+              )}
+            >
+              <p className="text-sm font-medium text-stone-900">{opt.label}</p>
+              <p className="text-[11px] text-stone-500">{opt.hint}</p>
+            </button>
+          ))}
+        </div>
+      </div>
+
       <ChipField
         label="Alergias e intolerancias"
         hint="Toca para activar · Enter para añadir otra"
@@ -391,7 +513,7 @@ export function PreferencesForm({
         <div>
           <p className="text-sm font-medium text-stone-800">Notas extra</p>
           <p className="text-xs text-stone-500">
-            Cocina, utensilios, tupper, batch cooking…
+            Tupper, raciones, gustos concretos…
           </p>
         </div>
         {noteHints.length > 0 && (
@@ -406,7 +528,7 @@ export function PreferencesForm({
           value={extraNotes}
           onChange={(e) => setExtraNotes(e.target.value)}
           rows={5}
-          placeholder="Ej.: Sin horno. Sartén, microondas y airfryer. Comida para llevar en tupper…"
+          placeholder="Ej.: Comida para llevar en tupper. A los dos nos encanta el pescado…"
           className="min-h-[120px]"
         />
       </div>

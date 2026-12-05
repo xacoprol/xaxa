@@ -2,31 +2,57 @@ import { NextResponse } from "next/server";
 import { startOfWeek } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { requireApiHousehold } from "@/lib/auth";
-import { generateWeeklyMeals } from "@/lib/menus/openai";
+import {
+  generateWeeklyMeals,
+  ingredientNames,
+  type GeneratedMeal,
+  type LibraryRecipe,
+} from "@/lib/menus/openai";
+import { parsePrepPlan } from "@/lib/menus/prep-plan";
 import { z } from "zod";
-import type { MealDifficulty, Prisma } from "@prisma/client";
+import { Prisma, type Recipe } from "@prisma/client";
+
+/** 14 recetas + plan del domingo pueden tardar bastante en OpenAI. */
+export const maxDuration = 120;
 
 function monday(date = new Date()) {
   return startOfWeek(date, { weekStartsOn: 1 });
 }
 
+const menuInclude = {
+  meals: {
+    orderBy: [{ dayOfWeek: "asc" }, { mealType: "asc" }],
+  },
+} satisfies Prisma.WeeklyMenuInclude;
+
 function mealRow(
   weeklyMenuId: string,
-  m: {
-    dayOfWeek: number;
-    mealType: "DESAYUNO" | "COMIDA" | "CENA";
-    name: string;
-    description?: string;
-    ingredients: unknown;
-    steps: string[];
-    servings?: number;
-    difficulty?: string;
-    tags?: string[];
-    prepMins?: number;
-    cookMins?: number;
-    estimatedMins?: number;
+  m: GeneratedMeal,
+  recipesById: Map<string, Recipe>
+): Prisma.MealCreateManyInput | null {
+  if (m.kind === "recipe") {
+    const r = recipesById.get(m.recipeId);
+    if (!r) return null;
+    return {
+      weeklyMenuId,
+      dayOfWeek: m.dayOfWeek,
+      mealType: m.mealType,
+      name: r.name,
+      description: r.description,
+      ingredients: r.ingredients as Prisma.InputJsonValue,
+      steps: r.steps,
+      servings: r.servings,
+      difficulty: r.difficulty,
+      tags: r.tags,
+      imageUrl: r.imageUrl,
+      prepMins: r.prepMins,
+      cookMins: r.cookMins,
+      estimatedMins: r.estimatedMins,
+      isFavorite: true,
+      recipeId: r.id,
+      usesPrep: m.usesPrep,
+    };
   }
-): Prisma.MealCreateManyInput {
   return {
     weeklyMenuId,
     dayOfWeek: m.dayOfWeek,
@@ -35,13 +61,38 @@ function mealRow(
     description: m.description ?? null,
     ingredients: m.ingredients as Prisma.InputJsonValue,
     steps: m.steps,
-    servings: m.servings ?? 2,
-    difficulty: (m.difficulty ?? "MEDIA") as MealDifficulty,
-    tags: m.tags ?? [],
+    servings: m.servings,
+    difficulty: m.difficulty,
+    tags: m.tags,
     prepMins: m.prepMins ?? null,
     cookMins: m.cookMins ?? null,
     estimatedMins: m.estimatedMins ?? null,
+    usesPrep: m.usesPrep,
   };
+}
+
+/** Recetas menos usadas primero; desempata al azar para que la rotación varíe. */
+function rotationOrder(recipes: Recipe[]) {
+  return recipes
+    .map((r) => ({ r, tie: Math.random() }))
+    .sort((a, b) => {
+      const at = a.r.lastUsedAt?.getTime() ?? 0;
+      const bt = b.r.lastUsedAt?.getTime() ?? 0;
+      if (at !== bt) return at - bt;
+      if (a.r.timesUsed !== b.r.timesUsed) return a.r.timesUsed - b.r.timesUsed;
+      return a.tie - b.tie;
+    })
+    .map((x) => x.r);
+}
+
+function toLibrary(recipes: Recipe[]): LibraryRecipe[] {
+  return recipes.map((r) => ({
+    id: r.id,
+    name: r.name,
+    estimatedMins: r.estimatedMins,
+    tags: r.tags,
+    mainIngredients: ingredientNames(r.ingredients),
+  }));
 }
 
 export async function GET(request: Request) {
@@ -59,9 +110,7 @@ export async function GET(request: Request) {
         weekStart,
       },
     },
-    include: {
-      meals: { orderBy: [{ dayOfWeek: "asc" }, { mealType: "asc" }] },
-    },
+    include: menuInclude,
   });
 
   return NextResponse.json({ menu, weekStart });
@@ -87,10 +136,29 @@ export async function POST(request: Request) {
   const days = body.data.days;
   const mealId = body.data.mealId;
 
-  const prefs = await prisma.menuPreference.findMany({
-    where: { userId: { in: ctx.members.map((m) => m.userId) } },
-    include: { user: { select: { name: true } } },
-  });
+  const [prefs, allRecipes, currentMenu] = await Promise.all([
+    prisma.menuPreference.findMany({
+      where: { userId: { in: ctx.members.map((m) => m.userId) } },
+      include: { user: { select: { name: true } } },
+    }),
+    prisma.recipe.findMany({ where: { householdId: ctx.household.id } }),
+    prisma.weeklyMenu.findUnique({
+      where: {
+        householdId_weekStart: { householdId: ctx.household.id, weekStart },
+      },
+      include: {
+        meals: {
+          select: {
+            id: true,
+            name: true,
+            dayOfWeek: true,
+            recipeId: true,
+            ingredients: true,
+          },
+        },
+      },
+    }),
+  ]);
 
   const preferenceInputs =
     prefs.length > 0
@@ -101,6 +169,10 @@ export async function POST(request: Request) {
           goal: p.goal,
           mealsPerWeek: p.mealsPerWeek,
           extraNotes: p.extraNotes,
+          weekdayMaxMins: p.weekdayMaxMins,
+          equipment: p.equipment,
+          batchCooking: p.batchCooking,
+          newMealsPercent: p.newMealsPercent,
         }))
       : ctx.members.map((m) => ({
           name: m.user.name,
@@ -109,15 +181,26 @@ export async function POST(request: Request) {
           goal: "equilibrado",
           mealsPerWeek: 14,
           extraNotes: null as string | null,
+          weekdayMaxMins: 25,
+          equipment: [] as string[],
+          batchCooking: true,
+          newMealsPercent: 30,
         }));
 
-  const favoriteRecipes = await prisma.recipe.findMany({
-    where: { householdId: ctx.household.id },
-    orderBy: { updatedAt: "desc" },
-    take: 5,
-    select: { name: true },
-  });
-  const favoriteNames = favoriteRecipes.map((r) => r.name);
+  const recipesById = new Map(allRecipes.map((r) => [r.id, r]));
+  const existingPrep = parsePrepPlan(currentMenu?.prepPlan);
+
+  /** Marca las recetas del recetario como usadas esta semana. */
+  async function markUsed(tx: Prisma.TransactionClient, meals: GeneratedMeal[]) {
+    const ids = meals
+      .filter((m): m is Extract<GeneratedMeal, { kind: "recipe" }> => m.kind === "recipe")
+      .map((m) => m.recipeId);
+    if (!ids.length) return;
+    await tx.recipe.updateMany({
+      where: { id: { in: ids }, householdId: ctx!.household.id },
+      data: { lastUsedAt: new Date(), timesUsed: { increment: 1 } },
+    });
+  }
 
   // —— Sustituir un solo plato ——
   if (mealId) {
@@ -129,7 +212,7 @@ export async function POST(request: Request) {
       include: {
         weeklyMenu: {
           include: {
-            meals: { select: { id: true, name: true } },
+            meals: { select: { id: true, name: true, recipeId: true } },
           },
         },
       },
@@ -138,25 +221,42 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Plato no encontrado" }, { status: 404 });
     }
 
-    const otherMealNames = existing.weeklyMenu.meals
-      .filter((m) => m.id !== existing.id)
-      .map((m) => m.name);
+    const others = existing.weeklyMenu.meals.filter((m) => m.id !== existing.id);
+    const inWeek = new Set(
+      [...others.map((m) => m.recipeId), existing.recipeId].filter(Boolean)
+    );
+    const inWeekNames = new Set(
+      [...others.map((m) => m.name), existing.name].map((n) => n.toLowerCase())
+    );
+    const candidates = rotationOrder(
+      allRecipes.filter(
+        (r) => !inWeek.has(r.id) && !inWeekNames.has(r.name.toLowerCase())
+      )
+    ).slice(0, 8);
 
     let generated;
     try {
-      generated = await generateWeeklyMeals(preferenceInputs, undefined, favoriteNames, {
-        dayOfWeek: existing.dayOfWeek,
-        mealType: existing.mealType,
-        avoidName: existing.name,
-        otherMealNames,
+      generated = await generateWeeklyMeals({
+        prefs: preferenceInputs,
+        library: toLibrary(candidates),
+        existingPrep: parsePrepPlan(existing.weeklyMenu.prepPlan),
+        replace: {
+          dayOfWeek: existing.dayOfWeek,
+          mealType: existing.mealType,
+          avoidName: existing.name,
+          otherMealNames: others.map((m) => m.name),
+        },
       });
     } catch (e) {
       const message = e instanceof Error ? e.message : "Error generando plato";
       return NextResponse.json({ error: message }, { status: 502 });
     }
 
-    const replacement = generated[0];
-    if (!replacement) {
+    const replacement = generated.meals[0];
+    const row = replacement
+      ? mealRow(existing.weeklyMenuId, replacement, recipesById)
+      : null;
+    if (!replacement || !row) {
       return NextResponse.json(
         { error: "No se pudo generar el plato" },
         { status: 502 }
@@ -165,14 +265,11 @@ export async function POST(request: Request) {
 
     const menu = await prisma.$transaction(async (tx) => {
       await tx.meal.delete({ where: { id: existing.id } });
-      await tx.meal.create({
-        data: mealRow(existing.weeklyMenuId, replacement),
-      });
+      await tx.meal.create({ data: row });
+      await markUsed(tx, [replacement]);
       return tx.weeklyMenu.findUnique({
         where: { id: existing.weeklyMenuId },
-        include: {
-          meals: { orderBy: [{ dayOfWeek: "asc" }, { mealType: "asc" }] },
-        },
+        include: menuInclude,
       });
     });
 
@@ -184,18 +281,41 @@ export async function POST(request: Request) {
     return NextResponse.json({
       menu,
       replacedMealId: newMeal?.id ?? null,
-      needsImages: true,
+      needsImages: !newMeal?.imageUrl,
     });
   }
 
   // —— Semana o día(s) ——
-  let meals;
+  const keptMeals = days?.length
+    ? (currentMenu?.meals ?? []).filter((m) => !days.includes(m.dayOfWeek))
+    : [];
+  const keptRecipeIds = new Set(keptMeals.map((m) => m.recipeId).filter(Boolean));
+  const keptNames = new Set(keptMeals.map((m) => m.name.toLowerCase()));
+  const candidates = rotationOrder(
+    allRecipes.filter(
+      (r) => !keptRecipeIds.has(r.id) && !keptNames.has(r.name.toLowerCase())
+    )
+  ).slice(0, 24);
+
+  let result;
   try {
-    meals = await generateWeeklyMeals(preferenceInputs, days, favoriteNames);
+    result = await generateWeeklyMeals({
+      prefs: preferenceInputs,
+      days,
+      library: toLibrary(candidates),
+      existingPrep: days?.length ? existingPrep : null,
+      weekIngredients: Array.from(
+        new Set(keptMeals.flatMap((m) => ingredientNames(m.ingredients, 50)))
+      ),
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Error generando menú";
     return NextResponse.json({ error: message }, { status: 502 });
   }
+
+  const rows = result.meals
+    .map((m) => ({ m, row: mealRow("", m, recipesById) }))
+    .filter((x): x is { m: GeneratedMeal; row: Prisma.MealCreateManyInput } => x.row != null);
 
   const menu = await prisma.$transaction(async (tx) => {
     const weekly = await tx.weeklyMenu.upsert({
@@ -208,35 +328,42 @@ export async function POST(request: Request) {
       create: {
         householdId: ctx.household.id,
         weekStart,
+        prepPlan: result.prepPlan
+          ? (result.prepPlan as unknown as Prisma.InputJsonValue)
+          : Prisma.DbNull,
       },
-      update: {},
+      // Semana completa: el plan del domingo se sustituye (o se quita si no hay batch)
+      update: days?.length
+        ? {}
+        : {
+            prepPlan: result.prepPlan
+              ? (result.prepPlan as unknown as Prisma.InputJsonValue)
+              : Prisma.DbNull,
+          },
     });
 
-    if (days?.length) {
-      await tx.meal.deleteMany({
-        where: {
-          weeklyMenuId: weekly.id,
-          dayOfWeek: { in: days },
-        },
-      });
-    } else {
-      await tx.meal.deleteMany({ where: { weeklyMenuId: weekly.id } });
-    }
+    await tx.meal.deleteMany({
+      where: days?.length
+        ? { weeklyMenuId: weekly.id, dayOfWeek: { in: days } }
+        : { weeklyMenuId: weekly.id },
+    });
 
     await tx.meal.createMany({
-      data: meals.map((m) => mealRow(weekly.id, m)),
+      data: rows.map(({ row }) => ({ ...row, weeklyMenuId: weekly.id })),
     });
+    await markUsed(
+      tx,
+      rows.map(({ m }) => m)
+    );
 
     return tx.weeklyMenu.findUnique({
       where: { id: weekly.id },
-      include: {
-        meals: { orderBy: [{ dayOfWeek: "asc" }, { mealType: "asc" }] },
-      },
+      include: menuInclude,
     });
   });
 
   return NextResponse.json({
     menu,
-    needsImages: true,
+    needsImages: menu?.meals.some((m) => !m.imageUrl) ?? false,
   });
 }

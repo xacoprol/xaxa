@@ -31,7 +31,7 @@ export async function PATCH(_req: Request, { params }: Params) {
   });
 
   if (nextFavorite) {
-    await prisma.recipe.upsert({
+    const recipe = await prisma.recipe.upsert({
       where: {
         householdId_name: {
           householdId: ctx.household.id,
@@ -66,6 +66,11 @@ export async function PATCH(_req: Request, { params }: Params) {
         estimatedMins: meal.estimatedMins,
         sourceMealId: meal.id,
       },
+    });
+    // Enlaza el plato con su receta para que cuente en la rotación
+    await prisma.meal.update({
+      where: { id: meal.id },
+      data: { recipeId: recipe.id },
     });
   } else {
     // Solo quita el flag de la semana; la receta permanece en la biblioteca

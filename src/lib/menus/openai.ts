@@ -1,36 +1,87 @@
 import OpenAI from "openai";
 import { z } from "zod";
 import { aggregateQuantities } from "@/lib/menus/aggregate-quantities";
+import type { PrepPlan } from "@/lib/menus/prep-plan";
 
-const mealSchema = z.object({
+type MealTypeName = "DESAYUNO" | "COMIDA" | "CENA";
+
+const ingredientSchema = z.union([
+  z.string(),
+  z.object({
+    name: z.string(),
+    quantity: z.union([z.string(), z.number()]).optional().nullable(),
+    unit: z.string().optional().nullable(),
+  }),
+]);
+
+/** Plato tal y como lo devuelve el modelo: o referencia al recetario o receta nueva. */
+const rawMealSchema = z.object({
   dayOfWeek: z.number().int().min(0).max(6),
   mealType: z.enum(["DESAYUNO", "COMIDA", "CENA"]),
+  recipeRef: z.string().optional().nullable(),
   name: z.string().min(2),
-  description: z.string().optional(),
-  ingredients: z.array(
-    z.union([
-      z.string(),
+  description: z.string().optional().nullable(),
+  ingredients: z.array(ingredientSchema).optional().nullable(),
+  steps: z.array(z.string()).optional().nullable(),
+  servings: z.number().int().positive().optional().nullable(),
+  difficulty: z.enum(["FACIL", "MEDIA", "ELABORADA"]).optional().nullable(),
+  tags: z.array(z.string()).optional().nullable(),
+  prepMins: z.number().int().nonnegative().optional().nullable(),
+  cookMins: z.number().int().nonnegative().optional().nullable(),
+  estimatedMins: z.number().int().positive().optional().nullable(),
+  usesPrep: z.array(z.string()).optional().nullable(),
+});
+
+const prepPlanSchema = z.object({
+  totalMins: z.number().int().positive(),
+  bases: z
+    .array(
       z.object({
-        name: z.string(),
-        quantity: z.union([z.string(), z.number()]).optional(),
-        unit: z.string().optional(),
-      }),
-    ])
-  ),
-  steps: z.array(z.string()).min(3),
-  servings: z.number().int().positive().optional(),
-  difficulty: z.enum(["FACIL", "MEDIA", "ELABORADA"]).optional(),
-  tags: z.array(z.string()).optional(),
-  prepMins: z.number().int().positive().optional(),
-  cookMins: z.number().int().positive().optional(),
-  estimatedMins: z.number().int().positive().optional(),
+        name: z.string().min(2),
+        howTo: z.string().optional().nullable(),
+        keepsDays: z.number().int().positive().optional().nullable(),
+        ingredients: z.array(ingredientSchema).optional().nullable(),
+      })
+    )
+    .min(1),
+  steps: z.array(z.string()).min(1),
 });
 
-const weekSchema = z.object({
-  meals: z.array(mealSchema),
+const responseSchema = z.object({
+  meals: z.array(rawMealSchema),
+  prepPlan: prepPlanSchema.optional().nullable(),
 });
 
-export type GeneratedMeal = z.infer<typeof mealSchema>;
+export type { PrepPlan };
+
+/** Plato nuevo inventado por la IA. */
+export type GeneratedNewMeal = {
+  kind: "new";
+  dayOfWeek: number;
+  mealType: MealTypeName;
+  name: string;
+  description?: string;
+  ingredients: unknown[];
+  steps: string[];
+  servings: number;
+  difficulty: "FACIL" | "MEDIA" | "ELABORADA";
+  tags: string[];
+  prepMins?: number;
+  cookMins?: number;
+  estimatedMins?: number;
+  usesPrep: string[];
+};
+
+/** Plato sacado del recetario del hogar (se rellena con la receta guardada). */
+export type GeneratedRecipeMeal = {
+  kind: "recipe";
+  dayOfWeek: number;
+  mealType: MealTypeName;
+  recipeId: string;
+  usesPrep: string[];
+};
+
+export type GeneratedMeal = GeneratedNewMeal | GeneratedRecipeMeal;
 
 export type PreferenceInput = {
   name: string;
@@ -39,147 +90,258 @@ export type PreferenceInput = {
   goal: string | null;
   mealsPerWeek: number;
   extraNotes: string | null;
+  weekdayMaxMins: number;
+  equipment: string[];
+  batchCooking: boolean;
+  newMealsPercent: number;
 };
 
-function resolveMealPlan(avgMeals: number): {
-  types: Array<"DESAYUNO" | "COMIDA" | "CENA">;
-  dayFilterText: (days?: number[]) => string;
-} {
-  // 21 → 3 al día (desayuno + comida + cena)
-  if (avgMeals >= 18) {
-    const types = ["DESAYUNO", "COMIDA", "CENA"] as const;
-    return {
-      types: [...types],
-      dayFilterText: (days) =>
-        days?.length
-          ? `Genera SOLO para los días (0=lunes…6=domingo): ${days.join(", ")}. Incluye DESAYUNO, COMIDA y CENA de cada día (${days.length * 3} platos).`
-          : "Genera la semana completa (días 0–6) con DESAYUNO, COMIDA y CENA cada día (21 platos).",
-    };
-  }
-
-  // 10 → comida + cena en laborables (lun–vie)
-  if (avgMeals <= 11) {
-    const types = ["COMIDA", "CENA"] as const;
-    return {
-      types: [...types],
-      dayFilterText: (days) => {
-        const target = days?.length
-          ? days.filter((d) => d >= 0 && d <= 4)
-          : [0, 1, 2, 3, 4];
-        const list = (target.length ? target : [0, 1, 2, 3, 4]).join(", ");
-        return `Genera SOLO para días laborables (0=lunes…4=viernes): ${list}. Incluye COMIDA y CENA de cada día (${(target.length || 5) * 2} platos). NO generes sábado ni domingo.`;
-      },
-    };
-  }
-
-  // 14 → comida + cena toda la semana
-  const types = ["COMIDA", "CENA"] as const;
-  return {
-    types: [...types],
-    dayFilterText: (days) =>
-      days?.length
-        ? `Genera SOLO para los días (0=lunes…6=domingo): ${days.join(", ")}. Incluye COMIDA y CENA de cada día (${days.length * 2} platos).`
-        : "Genera la semana completa (días 0–6), COMIDA y CENA cada día (14 platos).",
-  };
-}
+/** Receta del recetario que se ofrece al modelo para rotar. */
+export type LibraryRecipe = {
+  id: string;
+  name: string;
+  estimatedMins: number | null;
+  tags: string[];
+  mainIngredients: string[];
+};
 
 export type MealSlotReplace = {
   dayOfWeek: number;
-  mealType: "DESAYUNO" | "COMIDA" | "CENA";
+  mealType: MealTypeName;
   avoidName?: string;
   otherMealNames?: string[];
 };
 
-function buildPrompt(
-  prefs: PreferenceInput[],
-  days?: number[],
-  favoriteNames: string[] = [],
-  replace?: MealSlotReplace
+export type GenerateOptions = {
+  prefs: PreferenceInput[];
+  /** Solo estos días (regenerar día). Sin valor = semana completa. */
+  days?: number[];
+  /** Sustituir un único plato. */
+  replace?: MealSlotReplace;
+  /** Candidatas del recetario (ya ordenadas: menos usadas primero). */
+  library: LibraryRecipe[];
+  /** Preparación del domingo ya existente (regenerar día / plato). */
+  existingPrep?: PrepPlan | null;
+  /** Ingredientes que ya usan los otros platos de la semana. */
+  weekIngredients?: string[];
+};
+
+export type GenerateResult = {
+  meals: GeneratedMeal[];
+  /** Solo se devuelve al generar la semana completa con batch cooking. */
+  prepPlan: PrepPlan | null;
+};
+
+/** Básicos de despensa que no cuentan para el límite de ingredientes. */
+const PANTRY_BASICS = [
+  "aceite de oliva",
+  "sal",
+  "pimienta",
+  "ajo",
+  "vinagre",
+  "especias secas",
+];
+
+export type HouseholdRules = {
+  weekdayMaxMins: number;
+  weekendMaxMins: number;
+  equipment: string[];
+  batchCooking: boolean;
+  newMealsPercent: number;
+  mealsPerWeek: number;
+};
+
+/** Junta las preferencias de los miembros en unas reglas comunes para el hogar. */
+export function combineRules(prefs: PreferenceInput[]): HouseholdRules {
+  if (prefs.length === 0) {
+    return {
+      weekdayMaxMins: 25,
+      weekendMaxMins: 45,
+      equipment: [],
+      batchCooking: true,
+      newMealsPercent: 30,
+      mealsPerWeek: 14,
+    };
+  }
+  const weekdayMaxMins = Math.max(
+    10,
+    Math.min(...prefs.map((p) => p.weekdayMaxMins))
+  );
+  const equipment = Array.from(
+    new Set(prefs.flatMap((p) => p.equipment.map((e) => e.trim())).filter(Boolean))
+  );
+  return {
+    weekdayMaxMins,
+    weekendMaxMins: weekdayMaxMins + 20,
+    equipment,
+    batchCooking: prefs.some((p) => p.batchCooking),
+    newMealsPercent: Math.round(
+      prefs.reduce((s, p) => s + p.newMealsPercent, 0) / prefs.length
+    ),
+    mealsPerWeek: Math.round(
+      prefs.reduce((s, p) => s + p.mealsPerWeek, 0) / prefs.length
+    ),
+  };
+}
+
+/** Qué tipos de comida y qué días cubre el hogar. */
+export function resolveSlots(
+  mealsPerWeek: number,
+  days?: number[]
+): { types: MealTypeName[]; days: number[] } {
+  let types: MealTypeName[];
+  let allowedDays = [0, 1, 2, 3, 4, 5, 6];
+  if (mealsPerWeek >= 18) {
+    types = ["DESAYUNO", "COMIDA", "CENA"];
+  } else if (mealsPerWeek <= 11) {
+    types = ["COMIDA", "CENA"];
+    allowedDays = [0, 1, 2, 3, 4];
+  } else {
+    types = ["COMIDA", "CENA"];
+  }
+  const target = days?.length
+    ? days.filter((d) => allowedDays.includes(d))
+    : allowedDays;
+  return { types, days: target.length ? target : allowedDays };
+}
+
+/** Nº de platos que deben salir del recetario. */
+export function reuseCountFor(
+  slotCount: number,
+  newMealsPercent: number,
+  available: number
 ) {
+  const wanted = Math.round(slotCount * (1 - newMealsPercent / 100));
+  return Math.max(0, Math.min(wanted, available));
+}
+
+const DAY_NAMES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+
+function buildPrompt(opts: GenerateOptions, rules: HouseholdRules, reuseCount: number) {
+  const { prefs, replace, library, existingPrep, weekIngredients } = opts;
+
   const prefsBlock = prefs
     .map(
       (p) =>
         `- ${p.name}: alergias=[${p.allergies.join(", ") || "ninguna"}], no gusta=[${
           p.dislikes.join(", ") || "—"
-        }], objetivo=${p.goal || "equilibrado"}, comidas/semana≈${p.mealsPerWeek}, notas=${p.extraNotes || "—"}`
+        }], objetivo=${p.goal || "equilibrado"}, notas=${p.extraNotes || "—"}`
     )
     .join("\n");
 
-  const avgMeals =
-    prefs.length > 0
-      ? Math.round(
-          prefs.reduce((s, p) => s + p.mealsPerWeek, 0) / prefs.length
+  const slots = resolveSlots(rules.mealsPerWeek, opts.days);
+  const slotCount = replace ? 1 : slots.days.length * slots.types.length;
+  const fullWeek = !replace && !opts.days?.length;
+  const wantPrep = fullWeek && rules.batchCooking;
+  const ingredientBudget = Math.round(10 + slotCount * 1.1);
+
+  const scope = replace
+    ? `Genera EXACTAMENTE 1 plato: dayOfWeek=${replace.dayOfWeek} (${DAY_NAMES[replace.dayOfWeek]}), mealType="${replace.mealType}".`
+    : `Genera ${slotCount} platos: días ${slots.days
+        .map((d) => `${d}=${DAY_NAMES[d]}`)
+        .join(", ")}; en cada día los tipos ${slots.types.join(", ")}. Un plato por hueco, sin huecos vacíos.`;
+
+  const libraryBlock = library.length
+    ? `Recetario del hogar (platos que ya les gustan y saben hacer):\n${library
+        .map(
+          (r, i) =>
+            `R${i + 1}: ${r.name}${r.estimatedMins ? ` (${r.estimatedMins} min)` : ""}${
+              r.mainIngredients.length ? ` — ${r.mainIngredients.join(", ")}` : ""
+            }`
         )
-      : 14;
+        .join("\n")}`
+    : "";
 
-  const plan = resolveMealPlan(avgMeals);
-  const mealTypeUnion = plan.types.map((t) => `"${t}"`).join(" | ");
+  const libraryRule = replace
+    ? library.length
+      ? `- Si alguna receta del recetario encaja en este hueco y es distinta del plato a sustituir, úsala poniendo "recipeRef": "R<n>" (solo dayOfWeek, mealType, recipeRef y name). Si ninguna encaja, inventa una receta nueva.`
+      : ""
+    : reuseCount > 0
+      ? `- Usa EXACTAMENTE ${reuseCount} recetas del recetario (cada una como mucho una vez), indicando "recipeRef": "R<n>". Para esas solo escribe dayOfWeek, mealType, recipeRef y name (sin ingredientes ni pasos). Colócalas donde encajen por tiempo (las más largas en fin de semana). El resto (${slotCount - reuseCount}) son recetas nuevas.`
+      : `- Todas las recetas son nuevas (no hay recetario todavía).`;
 
-  const favoritesBlock =
-    favoriteNames.length > 0
-      ? `Inspiración (favoritos del hogar — NO copies nombres literales esta semana): ${favoriteNames
-          .slice(0, 5)
-          .join(", ")}.`
+  const equipmentRule = rules.equipment.length
+    ? `- Aparatos disponibles: ${rules.equipment.join(", ")}, además de fuego/vitro con sartén y cazo. No uses ningún otro aparato.`
+    : "";
+
+  const prepRule = wantPrep
+    ? `- PREPARACIÓN DEL DOMINGO: diseña "prepPlan" para hacer el domingo antes de la semana en 60–100 min. 3–5 bases que aguanten en nevera hasta el jueves (o se congelen): p.ej. legumbre o cereal cocido, proteína al horno/airfryer, verduras asadas, una salsa o aliño, una crema. "steps" en orden y aprovechando tiempos (mientras se hace el horno, cuece el arroz…).
+- Cada base lleva sus "ingredients" con la cantidad TOTAL para todos los platos que la usan.
+- De lunes a jueves, la mayoría de platos nuevos deben salir de esas bases: indica en "usesPrep" el nombre EXACTO de las bases que usa, y escribe los pasos partiendo de la base ya hecha ("Calienta 2 raciones del pollo asado del domingo…"). En esos platos estimatedMins es solo el montaje y sus "ingredients" son SOLO lo que se añade (no repitas lo que ya va en la base).`
+    : existingPrep?.bases.length
+      ? `- Esta semana ya hay preparadas estas bases: ${existingPrep.bases
+          .map((b) => `«${b.name}»`)
+          .join(", ")}. Si el plato es de lunes a jueves, aprovéchalas cuando tenga sentido indicándolo en "usesPrep" con el nombre exacto. No devuelvas prepPlan.`
+      : `- No devuelvas prepPlan.`;
+
+  const ingredientRule = fullWeek
+    ? `- Como mucho ${ingredientBudget} ingredientes distintos en toda la semana (sin contar ${PANTRY_BASICS.join(", ")}). Reutiliza ingredientes entre platos: un pollo para dos platos, una bolsa de espinacas para tres, la misma lata de garbanzos en dos recetas.`
+    : weekIngredients?.length
+      ? `- Prioriza ingredientes que ya se compran esta semana: ${weekIngredients.slice(0, 40).join(", ")}. Añade como mucho 3 ingredientes nuevos.`
       : "";
-
-  const dayFilter = replace
-    ? `Genera EXACTAMENTE 1 plato: dayOfWeek=${replace.dayOfWeek} (0=lunes…6=domingo), mealType="${replace.mealType}". Nada más.`
-    : plan.dayFilterText(days);
 
   const avoidBlock = replace
     ? [
         replace.avoidName
-          ? `NO generes el plato «${replace.avoidName}» ni una variante casi idéntica; propón algo claramente distinto.`
+          ? `NO repitas «${replace.avoidName}» ni una variante casi idéntica; propón algo claramente distinto.`
           : "",
         replace.otherMealNames?.length
-          ? `No repitas estos platos ya previstos en la semana: ${replace.otherMealNames.join(", ")}.`
+          ? `Ya están en la semana (no los repitas): ${replace.otherMealNames.join(", ")}.`
           : "",
       ]
         .filter(Boolean)
         .join("\n")
     : "";
 
-  return `Eres un chef familiar mediterráneo/español. Diseña un menú semanal casero, apetitoso y realista en español.
+  return `Planificas la comida de un hogar español con MUY poco tiempo, que suele acabar pidiendo comida o tirando de hamburguesa y patatas congeladas. Objetivo: que cocinar en casa sea más fácil que pedir, y que se coma sano y rico.
 
-Preferencias de los miembros:
+Miembros:
 ${prefsBlock}
 
-${dayFilter}
-${favoritesBlock}
+${scope}
+${libraryBlock}
 ${avoidBlock}
 
-Responde ÚNICAMENTE con JSON válido (sin markdown) con esta forma:
+Responde ÚNICAMENTE con JSON válido (sin markdown):
 {
   "meals": [
     {
       "dayOfWeek": 0,
-      "mealType": ${mealTypeUnion},
+      "mealType": ${slots.types.map((t) => `"${t}"`).join(" | ")},
+      "recipeRef": "R1 (solo si es del recetario; si no, omítelo)",
       "name": "nombre del plato",
-      "description": "2–3 frases apetitosas sobre el plato y por qué encaja en casa",
-      "ingredients": [{ "name": "ingrediente", "quantity": "200", "unit": "g" }],
-      "steps": ["paso concreto 1", "paso 2", "..."],
+      "description": "1–2 frases: qué es y por qué apetece",
+      "ingredients": [{ "name": "pechuga de pollo", "quantity": "300", "unit": "g" }],
+      "steps": ["paso concreto 1", "paso 2", "paso 3"],
       "servings": 2,
-      "difficulty": "FACIL" | "MEDIA" | "ELABORADA",
-      "tags": ["mediterráneo", "horno"],
-      "prepMins": 15,
-      "cookMins": 25,
-      "estimatedMins": 40
+      "difficulty": "FACIL" | "MEDIA",
+      "tags": ["airfryer", "rápido"],
+      "prepMins": 5,
+      "cookMins": 10,
+      "estimatedMins": 15,
+      "usesPrep": ["nombre exacto de la base"]
     }
-  ]
+  ]${wantPrep ? `,
+  "prepPlan": {
+    "totalMins": 90,
+    "bases": [{ "name": "Pollo asado desmigado", "howTo": "1 frase", "keepsDays": 4, "ingredients": [{ "name": "muslo de pollo", "quantity": "1", "unit": "kg" }] }],
+    "steps": ["paso 1", "paso 2"]
+  }` : ""}
 }
 
 Reglas estrictas:
 - Evita alergias y alimentos que no gustan.
-- Platos caseros con ingredientes fáciles de encontrar en España.
-- Cantidades claras por ingrediente.
-- Pasos concretos y accionables (4–8), no vaguedades.
-- Descripción apetitosa (no marketing vacío).
-- Raciones por defecto 2.
-- Variedad a lo largo de la semana (no repetir el mismo plato).
-- estimatedMins ≈ prepMins + cookMins.
-- DESAYUNO (si aplica): práctico y rápido (≤20 min), apto para mañana.
-- Solo usa estos mealType: ${plan.types.join(", ")}.
-${replace ? `- El array "meals" debe tener exactamente 1 elemento con dayOfWeek=${replace.dayOfWeek} y mealType="${replace.mealType}".` : ""}`;
+- De lunes a viernes cada plato ≤ ${rules.weekdayMaxMins} min en total (estimatedMins). Sábado y domingo ≤ ${rules.weekendMaxMins} min.
+${equipmentRule}
+${libraryRule}
+${prepRule}
+${ingredientRule}
+- Ingredientes del supermercado español normal. Nombres en singular, genéricos y escritos siempre igual en toda la semana ("tomate", "pechuga de pollo", "garbanzo cocido").
+- Sano sin ser de dieta: verdura en casi todas las comidas, legumbre 2–3 veces por semana, pescado 2 veces, proteína magra, cereal integral cuando encaje. Valen versiones caseras y sanas de comida rápida (hamburguesa casera con ensalada, wraps, bowls, pizza sobre tortilla).
+- Cenas más ligeras que las comidas.
+- Recetas nuevas: 3–6 pasos cortos y accionables, dificultad FACIL o MEDIA (nunca ELABORADA), raciones 2.
+- Variedad: no repitas el mismo plato en la semana.
+${slots.types.includes("DESAYUNO") ? "- DESAYUNO: ≤ 10 min o preparado la noche antes.\n" : ""}- Solo usa estos mealType: ${slots.types.join(", ")}.`;
 }
 
 function extractJson(text: string) {
@@ -189,76 +351,153 @@ function extractJson(text: string) {
   return JSON.parse(raw);
 }
 
+function parseRef(ref: string | null | undefined, library: LibraryRecipe[]) {
+  if (!ref) return null;
+  const m = ref.match(/R\s*(\d+)/i);
+  if (!m) return null;
+  return library[Number(m[1]) - 1] ?? null;
+}
+
 export async function generateWeeklyMeals(
-  prefs: PreferenceInput[],
-  days?: number[],
-  favoriteNames: string[] = [],
-  replace?: MealSlotReplace
-): Promise<GeneratedMeal[]> {
+  opts: GenerateOptions
+): Promise<GenerateResult> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     throw new Error("Falta OPENAI_API_KEY");
   }
 
+  const rules = combineRules(opts.prefs);
+  const slots = resolveSlots(rules.mealsPerWeek, opts.days);
+  const slotCount = opts.replace ? 1 : slots.days.length * slots.types.length;
+  const reuseCount = opts.replace
+    ? 0
+    : reuseCountFor(slotCount, rules.newMealsPercent, opts.library.length);
+
   const openai = new OpenAI({ apiKey });
   const completion = await openai.chat.completions.create({
     model: "gpt-4o-mini",
-    temperature: 0.85,
+    temperature: 0.7,
+    max_tokens: 14000,
     response_format: { type: "json_object" },
     messages: [
       {
         role: "system",
         content:
-          "Respondes solo JSON válido según el esquema pedido. Recetas caseras detalladas en español.",
+          "Respondes solo JSON válido según el esquema pedido. Cocina casera, rápida y sana, en español de España.",
       },
-      {
-        role: "user",
-        content: buildPrompt(prefs, days, favoriteNames, replace),
-      },
+      { role: "user", content: buildPrompt(opts, rules, reuseCount) },
     ],
   });
 
   const content = completion.choices[0]?.message?.content;
   if (!content) throw new Error("Respuesta vacía de OpenAI");
 
-  const parsed = weekSchema.safeParse(extractJson(content));
+  const parsed = responseSchema.safeParse(extractJson(content));
   if (!parsed.success) {
     throw new Error("No se pudo parsear el menú generado");
   }
 
-  let meals = parsed.data.meals.map((m) => {
-    const prep = m.prepMins ?? null;
-    const cook = m.cookMins ?? null;
-    const estimated =
-      m.estimatedMins ??
-      (prep != null || cook != null ? (prep ?? 0) + (cook ?? 0) : undefined);
-    return {
-      ...m,
-      servings: m.servings ?? 2,
-      difficulty: m.difficulty ?? "MEDIA",
-      tags: m.tags ?? [],
-      description: m.description,
-      estimatedMins: estimated,
-    };
-  });
+  const allowedTypes = new Set(slots.types);
+  const allowedDays = new Set(opts.replace ? [opts.replace.dayOfWeek] : slots.days);
+  const prepPlan: PrepPlan | null =
+    parsed.data.prepPlan && !opts.replace && !opts.days?.length && rules.batchCooking
+      ? {
+          totalMins: parsed.data.prepPlan.totalMins,
+          bases: parsed.data.prepPlan.bases.map((b) => ({
+            name: b.name.trim(),
+            howTo: b.howTo?.trim() || null,
+            keepsDays: b.keepsDays ?? null,
+            ingredients: b.ingredients ?? [],
+          })),
+          steps: parsed.data.prepPlan.steps,
+        }
+      : null;
+  const baseNames = new Set(
+    (prepPlan ?? opts.existingPrep)?.bases.map((b) => b.name.toLowerCase()) ?? []
+  );
 
-  if (replace) {
-    const hit =
-      meals.find(
-        (m) =>
-          m.dayOfWeek === replace.dayOfWeek && m.mealType === replace.mealType
-      ) ?? meals[0];
-    if (!hit) throw new Error("No se generó el plato sustituto");
-    meals = [
-      {
-        ...hit,
-        dayOfWeek: replace.dayOfWeek,
-        mealType: replace.mealType,
-      },
-    ];
+  const seenSlots = new Set<string>();
+  const usedRecipes = new Set<string>();
+  const meals: GeneratedMeal[] = [];
+
+  for (const m of parsed.data.meals) {
+    const dayOfWeek = opts.replace ? opts.replace.dayOfWeek : m.dayOfWeek;
+    const mealType = opts.replace ? opts.replace.mealType : m.mealType;
+    if (!opts.replace && (!allowedDays.has(dayOfWeek) || !allowedTypes.has(mealType))) {
+      continue;
+    }
+    const slotKey = `${dayOfWeek}-${mealType}`;
+    if (seenSlots.has(slotKey)) continue;
+
+    // Solo bases que existan de verdad (nombre exacto, sin mayúsculas)
+    const usesPrep = (m.usesPrep ?? []).filter((n) =>
+      baseNames.has(n.trim().toLowerCase())
+    );
+
+    const fromLibrary = parseRef(m.recipeRef, opts.library);
+    if (fromLibrary && !usedRecipes.has(fromLibrary.id)) {
+      usedRecipes.add(fromLibrary.id);
+      seenSlots.add(slotKey);
+      meals.push({
+        kind: "recipe",
+        dayOfWeek,
+        mealType,
+        recipeId: fromLibrary.id,
+        usesPrep,
+      });
+    } else {
+      const ingredients = m.ingredients ?? [];
+      const steps = (m.steps ?? []).filter((s) => s.trim());
+      if (ingredients.length === 0 || steps.length < 2) continue;
+      const prep = m.prepMins ?? undefined;
+      const cook = m.cookMins ?? undefined;
+      seenSlots.add(slotKey);
+      meals.push({
+        kind: "new",
+        dayOfWeek,
+        mealType,
+        name: m.name,
+        description: m.description ?? undefined,
+        ingredients,
+        steps,
+        servings: m.servings ?? 2,
+        difficulty: m.difficulty === "ELABORADA" ? "MEDIA" : (m.difficulty ?? "FACIL"),
+        tags: m.tags ?? [],
+        prepMins: prep,
+        cookMins: cook,
+        estimatedMins:
+          m.estimatedMins ??
+          (prep != null || cook != null ? (prep ?? 0) + (cook ?? 0) : undefined),
+        usesPrep,
+      });
+    }
+    if (opts.replace) break;
   }
 
-  return meals;
+  if (meals.length === 0) {
+    throw new Error(
+      opts.replace ? "No se generó el plato sustituto" : "No se generó ningún plato"
+    );
+  }
+
+  return { meals, prepPlan };
+}
+
+/** Nombres de ingrediente de una receta guardada (para dar contexto al modelo). */
+export function ingredientNames(ingredients: unknown, max = 4): string[] {
+  if (!Array.isArray(ingredients)) return [];
+  const out: string[] = [];
+  for (const item of ingredients) {
+    const name =
+      typeof item === "string"
+        ? item
+        : item && typeof item === "object" && "name" in item
+          ? String((item as { name: unknown }).name)
+          : "";
+    if (name.trim()) out.push(name.trim());
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 export type ShoppingItem = {

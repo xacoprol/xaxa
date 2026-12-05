@@ -24,6 +24,10 @@ export async function PUT(request: Request) {
     goal: z.string().optional().nullable(),
     mealsPerWeek: z.number().int().min(1).max(21).default(14),
     extraNotes: z.string().optional().nullable(),
+    weekdayMaxMins: z.number().int().min(10).max(90).default(25),
+    equipment: z.array(z.string().trim().min(1)).max(20).default([]),
+    batchCooking: z.boolean().default(true),
+    newMealsPercent: z.number().int().min(0).max(100).default(30),
   });
 
   const parsed = schema.safeParse(await request.json());

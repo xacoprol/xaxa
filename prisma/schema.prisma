@@ -143,6 +143,14 @@ model MenuPreference {
   goal            String?  // e.g. "perder peso", "ganar músculo", "equilibrado"
   mealsPerWeek    Int      @default(14) // 10=laborables, 14=comida+cena, 21=+desayuno
   extraNotes      String?
+  /// Tiempo máximo (min) para cocinar un plato de lunes a viernes
+  weekdayMaxMins  Int      @default(25)
+  /// Aparatos disponibles (airfryer, horno, microondas…). Vacío = sin restricción
+  equipment       String[] @default([])
+  /// Preparar bases el domingo para montar platos rápidos entre semana
+  batchCooking    Boolean  @default(true)
+  /// % de platos nuevos por semana; el resto sale del recetario (favoritos)
+  newMealsPercent Int      @default(30)
   updatedAt       DateTime @updatedAt
   createdAt       DateTime @default(now())
 
@@ -153,6 +161,8 @@ model WeeklyMenu {
   id          String   @id @default(cuid())
   householdId String
   weekStart   DateTime @db.Date // lunes de la semana
+  /// Plan de preparación del domingo: { totalMins, bases[], steps[] }
+  prepPlan    Json?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -181,14 +191,20 @@ model Meal {
   estimatedMins Int?
   isFavorite    Boolean        @default(false)
   favoritedById String?        @db.Uuid
+  /// Receta del recetario de la que sale este plato (rotación)
+  recipeId      String?
+  /// Bases de la preparación del domingo que usa este plato
+  usesPrep      String[]       @default([])
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
   weeklyMenu  WeeklyMenu @relation(fields: [weeklyMenuId], references: [id], onDelete: Cascade)
   favoritedBy User?      @relation("MealFavoritedBy", fields: [favoritedById], references: [id])
+  recipe      Recipe?    @relation(fields: [recipeId], references: [id], onDelete: SetNull)
 
   @@unique([weeklyMenuId, dayOfWeek, mealType])
   @@index([weeklyMenuId])
+  @@index([recipeId])
 }
 
 /// Recetas favoritas del hogar (persisten al regenerar la semana)
@@ -207,10 +223,14 @@ model Recipe {
   cookMins     Int?
   estimatedMins Int?
   sourceMealId String?
+  /// Última semana en la que entró en el menú (para rotar)
+  lastUsedAt   DateTime?
+  timesUsed    Int            @default(0)
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
   household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  meals     Meal[]
 
   @@unique([householdId, name])
   @@index([householdId])

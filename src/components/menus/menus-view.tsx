@@ -13,6 +13,8 @@ import {
   Sparkles,
   Users,
   BookHeart,
+  ChefHat,
+  ChevronDown,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -21,6 +23,7 @@ import { PreferencesForm } from "@/components/menus/preferences-form";
 import { DAY_LABELS, mondayBasedDayIndex } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { estimateLineCost } from "@/lib/menus/aggregate-quantities";
+import type { PrepPlan } from "@/lib/menus/prep-plan";
 
 type Difficulty = "FACIL" | "MEDIA" | "ELABORADA";
 
@@ -40,6 +43,10 @@ type Meal = {
   cookMins?: number | null;
   estimatedMins: number | null;
   isFavorite: boolean;
+  /** Plato que sale del recetario (rotación de favoritos) */
+  recipeId?: string | null;
+  /** Bases de la preparación del domingo que usa */
+  usesPrep?: string[];
   /** false = falta cargar ingredientes/pasos */
   detailLoaded?: boolean;
 };
@@ -213,18 +220,25 @@ type PreferenceInitial = {
   goal: string | null;
   mealsPerWeek: number;
   extraNotes: string | null;
+  weekdayMaxMins: number;
+  equipment: string[];
+  batchCooking: boolean;
+  newMealsPercent: number;
 };
 
 export function MenusView({
   weekStartIso,
   meals: initialMeals,
+  prepPlan: initialPrepPlan,
   preferenceInitial,
 }: {
   weekStartIso: string;
+  prepPlan: PrepPlan | null;
   meals: Meal[];
   preferenceInitial: PreferenceInitial | null;
 }) {
   const [meals, setMeals] = useState<Meal[]>(initialMeals);
+  const [prepPlan, setPrepPlan] = useState<PrepPlan | null>(initialPrepPlan);
   const [generating, setGenerating] = useState(false);
   const [imaging, setImaging] = useState(false);
   const [regenDay, setRegenDay] = useState<number | null>(null);
@@ -253,6 +267,10 @@ export function MenusView({
   useEffect(() => {
     setMeals(initialMeals);
   }, [initialMeals]);
+
+  useEffect(() => {
+    setPrepPlan(initialPrepPlan);
+  }, [initialPrepPlan]);
 
   useEffect(() => {
     setChecked(loadChecked(weekStartIso));
@@ -383,6 +401,7 @@ export function MenusView({
       detailLoaded: true,
     }));
     setMeals(nextMeals);
+    setPrepPlan((data.menu?.prepPlan as PrepPlan | null) ?? null);
     setGenerating(false);
     setRegenDay(null);
 
@@ -762,7 +781,7 @@ export function MenusView({
           </h1>
           <p className="mt-1 text-sm text-stone-500">
             {meals.length
-              ? `${meals.length} platos · ${meals.filter((m) => m.imageUrl).length} con foto`
+              ? `${meals.length} platos · ${meals.filter((m) => m.recipeId).length} del recetario`
               : "Genera el menú de la semana"}
             {imaging ? " · generando fotos…" : ""}
           </p>
@@ -870,6 +889,7 @@ export function MenusView({
 
       {tab === "semana" && (
         <div className="space-y-4">
+          {prepPlan && <PrepPlanCard plan={prepPlan} meals={meals} />}
           {dayOrder.map((day, index) => {
             const label = DAY_LABELS[day];
             const isToday = todayDay === day;
@@ -1483,6 +1503,115 @@ function MealPhoto({
   );
 }
 
+const SHORT_DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+const MEAL_TYPE_SHORT: Record<Meal["mealType"], string> = {
+  DESAYUNO: "desayuno",
+  COMIDA: "comida",
+  CENA: "cena",
+};
+
+function PrepPlanCard({ plan, meals }: { plan: PrepPlan; meals: Meal[] }) {
+  const [open, setOpen] = useState(false);
+
+  // Para qué platos sirve cada base (se calcula con los platos actuales)
+  const usage = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const m of [...meals].sort(
+      (a, b) => a.dayOfWeek - b.dayOfWeek || a.mealType.localeCompare(b.mealType)
+    )) {
+      for (const base of m.usesPrep ?? []) {
+        const key = base.toLowerCase();
+        const list = map.get(key) ?? [];
+        list.push(`${SHORT_DAYS[m.dayOfWeek]} ${MEAL_TYPE_SHORT[m.mealType]}`);
+        map.set(key, list);
+      }
+    }
+    return map;
+  }, [meals]);
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-teal-200/70 bg-teal-50/60">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-3 px-4 py-3 text-left"
+        aria-expanded={open}
+      >
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white">
+          <ChefHat className="h-5 w-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-display text-base font-semibold text-stone-900">
+            Preparación del domingo · {plan.totalMins} min
+          </span>
+          <span className="block truncate text-xs text-stone-600">
+            {plan.bases.map((b) => b.name).join(" · ")}
+          </span>
+        </span>
+        <ChevronDown
+          className={cn(
+            "h-5 w-5 shrink-0 text-stone-500 transition",
+            open && "rotate-180"
+          )}
+        />
+      </button>
+
+      {open && (
+        <div className="space-y-5 border-t border-teal-200/70 bg-white/70 px-4 pb-5 pt-4">
+          <ul className="space-y-2.5">
+            {plan.bases.map((b) => {
+              const usedIn = usage.get(b.name.toLowerCase()) ?? [];
+              return (
+                <li key={b.name} className="text-sm">
+                  <p className="font-medium text-stone-900">
+                    {b.name}
+                    {b.keepsDays != null && (
+                      <span className="ml-1.5 text-xs font-normal text-stone-500">
+                        · aguanta {b.keepsDays} días
+                      </span>
+                    )}
+                  </p>
+                  {b.howTo && (
+                    <p className="text-xs leading-relaxed text-stone-600">
+                      {b.howTo}
+                    </p>
+                  )}
+                  {(b.ingredients?.length ?? 0) > 0 && (
+                    <p className="text-xs leading-relaxed text-stone-500">
+                      {b.ingredients!.map(formatIngredient).join(" · ")}
+                    </p>
+                  )}
+                  {usedIn.length > 0 && (
+                    <p className="mt-0.5 text-xs text-teal-800">
+                      Para: {usedIn.join(", ")}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          <div>
+            <h4 className="text-sm font-semibold text-stone-800">
+              Paso a paso
+            </h4>
+            <ol className="mt-2 space-y-2.5">
+              {plan.steps.map((step, i) => (
+                <li key={i} className="flex gap-3 text-sm text-stone-700">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-600 text-[11px] font-semibold text-white">
+                    {i + 1}
+                  </span>
+                  <span className="pt-0.5 leading-relaxed">{step}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function MealCard({
   label,
   meal,
@@ -1552,8 +1681,18 @@ function MealCard({
           onClick={() => onOpen(meal)}
           className="flex min-w-0 flex-1 flex-col text-left"
         >
-          <p className="text-[10px] uppercase leading-none tracking-wide text-amber-700/70">
+          <p className="flex items-center gap-1.5 text-[10px] uppercase leading-none tracking-wide text-amber-700/70">
             {label}
+            {meal.recipeId && (
+              <span className="rounded bg-amber-100 px-1 py-0.5 normal-case tracking-normal text-amber-800">
+                Recetario
+              </span>
+            )}
+            {(meal.usesPrep?.length ?? 0) > 0 && (
+              <span className="rounded bg-teal-50 px-1 py-0.5 normal-case tracking-normal text-teal-800">
+                Domingo
+              </span>
+            )}
           </p>
           <p className="mt-1 line-clamp-2 h-10 font-medium leading-snug text-stone-900">
             {meal.name}
@@ -1741,6 +1880,16 @@ function RecipeSheet({
                 </span>
               ))}
             </div>
+          )}
+
+          {item.kind === "meal" && (item.usesPrep?.length ?? 0) > 0 && (
+            <p className="mt-4 flex gap-2 rounded-xl bg-teal-50 px-3 py-2.5 text-sm text-teal-900">
+              <ChefHat className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Usa de la preparación del domingo:{" "}
+                <strong>{item.usesPrep!.join(", ")}</strong>
+              </span>
+            </p>
           )}
 
           <h4 className="mt-6 text-sm font-semibold text-stone-800">

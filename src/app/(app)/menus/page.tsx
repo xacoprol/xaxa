@@ -2,6 +2,7 @@ import { startOfWeek } from "date-fns";
 import { requireHousehold } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { MenusView } from "@/components/menus/menus-view";
+import { parsePrepPlan } from "@/lib/menus/prep-plan";
 
 export default async function MenusPage() {
   const { household, user } = await requireHousehold();
@@ -15,7 +16,8 @@ export default async function MenusPage() {
           weekStart,
         },
       },
-      include: {
+      select: {
+        prepPlan: true,
         meals: {
           orderBy: [{ dayOfWeek: "asc" }, { mealType: "asc" }],
           // Lista ligera: detalle (ingredientes/pasos) se carga al abrir
@@ -33,6 +35,8 @@ export default async function MenusPage() {
             cookMins: true,
             estimatedMins: true,
             isFavorite: true,
+            recipeId: true,
+            usesPrep: true,
           },
         },
       },
@@ -45,6 +49,10 @@ export default async function MenusPage() {
         goal: true,
         mealsPerWeek: true,
         extraNotes: true,
+        weekdayMaxMins: true,
+        equipment: true,
+        batchCooking: true,
+        newMealsPercent: true,
       },
     }),
   ]);
@@ -52,6 +60,7 @@ export default async function MenusPage() {
   return (
     <MenusView
       weekStartIso={weekStart.toISOString()}
+      prepPlan={parsePrepPlan(menu?.prepPlan)}
       preferenceInitial={
         preference
           ? {
@@ -60,6 +69,10 @@ export default async function MenusPage() {
               goal: preference.goal,
               mealsPerWeek: preference.mealsPerWeek,
               extraNotes: preference.extraNotes,
+              weekdayMaxMins: preference.weekdayMaxMins,
+              equipment: preference.equipment,
+              batchCooking: preference.batchCooking,
+              newMealsPercent: preference.newMealsPercent,
             }
           : null
       }
@@ -79,6 +92,8 @@ export default async function MenusPage() {
         cookMins: m.cookMins,
         estimatedMins: m.estimatedMins,
         isFavorite: m.isFavorite,
+        recipeId: m.recipeId,
+        usesPrep: m.usesPrep,
         detailLoaded: false,
       }))}
     />

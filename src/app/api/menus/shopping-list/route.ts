@@ -3,6 +3,7 @@ import { startOfWeek } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { requireApiHousehold } from "@/lib/auth";
 import { buildShoppingList } from "@/lib/menus/openai";
+import { parsePrepPlan } from "@/lib/menus/prep-plan";
 import { normalizeIngredientKey } from "@/lib/menus/default-prices";
 import {
   estimateLineCost,
@@ -45,7 +46,12 @@ export async function GET(request: Request) {
     });
   }
 
-  const baseItems = buildShoppingList(menu.meals.map((m) => m.ingredients));
+  const prepIngredients =
+    parsePrepPlan(menu.prepPlan)?.bases.map((b) => b.ingredients ?? []) ?? [];
+  const baseItems = buildShoppingList([
+    ...prepIngredients,
+    ...menu.meals.map((m) => m.ingredients),
+  ]);
   const keys = baseItems.map((i) => normalizeIngredientKey(i.name));
 
   const saved = await prisma.ingredientPrice.findMany({
