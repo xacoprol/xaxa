@@ -30,10 +30,16 @@ export async function generateMealImageBuffer(
   const tagLine = tags.length ? ` Style: ${tags.slice(0, 4).join(", ")}.` : "";
   const prompt = `Professional food photography of "${dishName}", homemade Spanish/Mediterranean home cooking, plated appetizingly on a ceramic plate, natural daylight, shallow depth of field, no text, no watermark, no people.${tagLine}`;
 
+  // gpt-image-1 / 1-mini retirados o no disponibles en muchas cuentas.
+  // Flare = generación rápida diaria; override con OPENAI_IMAGE_MODEL.
+  const model =
+    process.env.OPENAI_IMAGE_MODEL?.trim() || "gpt-image-2.5-flare";
+
   const result = await openai.images.generate({
-    model: "gpt-image-1-mini",
+    model,
     prompt,
     size: "1024x1024",
+    quality: "medium",
   });
 
   const b64 = result.data?.[0]?.b64_json;
