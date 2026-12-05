@@ -930,12 +930,12 @@ export function MenusView({
             </div>
           ) : (
             <>
-              <div className="sticky top-0 z-30 -mx-4 -mt-[max(0.75rem,env(safe-area-inset-top))] bg-[#eef5f2]/90 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-md md:top-14 md:mt-0 md:pt-2">
+              <div className="sticky top-0 z-30 -mx-4 -mt-[max(0.75rem,env(safe-area-inset-top))] bg-[#eef5f2]/95 px-4 pb-3.5 pt-[calc(env(safe-area-inset-top)+1.1rem)] backdrop-blur-xl md:top-14 md:mt-0 md:pt-3">
                 <WeekSwitch
                   isNextWeek={isNextWeek}
                   pending={weekPending}
                   onChange={(next) => goWeek(next)}
-                  className="mb-2"
+                  className="mb-3"
                 />
                 <div className="grid grid-cols-7 gap-1">
                   {DAY_LETTERS.map((label, d) => {
@@ -1063,26 +1063,56 @@ export function MenusView({
               )}
 
               {!generating && (
-                <div className="mt-8 flex flex-col gap-2 sm:flex-row">
-                  <Button
-                    variant="secondary"
-                    className="h-11 flex-1"
-                    loading={regenDay === selectedDay}
-                    disabled={regenMealId != null}
+                <div className="mt-8 space-y-2.5 pb-2">
+                  <button
+                    type="button"
+                    disabled={regenDay === selectedDay || regenMealId != null}
                     onClick={() => void generate([selectedDay])}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-2xl border border-stone-200/90 bg-white/80 px-4 py-3.5 text-left transition",
+                      "hover:border-stone-300 hover:bg-white active:scale-[0.99]",
+                      "disabled:pointer-events-none disabled:opacity-50"
+                    )}
                   >
-                    <RefreshCw className="h-4 w-4" />
-                    Cambiar los platos de este día
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    className="h-11 flex-1"
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-stone-100 text-stone-600">
+                      <RefreshCw
+                        className={cn(
+                          "h-4 w-4",
+                          regenDay === selectedDay && "animate-spin"
+                        )}
+                      />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-stone-900">
+                        Cambiar este día
+                      </span>
+                      <span className="block text-xs text-stone-500">
+                        Nuevos platos solo para {DAY_LABELS[selectedDay].toLowerCase()}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     disabled={regenDay != null || regenMealId != null}
                     onClick={() => setConfirmGenerate(true)}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-4 py-3.5 text-left transition",
+                      "hover:border-amber-300 hover:bg-amber-50 active:scale-[0.99]",
+                      "disabled:pointer-events-none disabled:opacity-50"
+                    )}
                   >
-                    <Sparkles className="h-4 w-4" />
-                    Menú nuevo para toda la semana
-                  </Button>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+                      <Sparkles className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-amber-950">
+                        Menú nuevo de la semana
+                      </span>
+                      <span className="block text-xs text-amber-900/65">
+                        Regenera todos los días de golpe
+                      </span>
+                    </span>
+                  </button>
                 </div>
               )}
             </>
@@ -1688,8 +1718,8 @@ function WeekSwitch({
   return (
     <div
       className={cn(
-        "grid w-full max-w-xs grid-cols-2 rounded-full bg-stone-200/70 p-1 text-sm font-medium",
-        pending && "opacity-60",
+        "grid w-full max-w-[17.5rem] grid-cols-2 rounded-full bg-white/75 p-1 text-sm font-semibold shadow-[0_1px_0_rgba(16,32,56,0.04)] ring-1 ring-stone-200/80",
+        pending && "pointer-events-none opacity-55",
         className
       )}
     >
@@ -1704,10 +1734,10 @@ function WeekSwitch({
           onClick={() => opt.next !== isNextWeek && onChange(opt.next)}
           aria-pressed={opt.next === isNextWeek}
           className={cn(
-            "rounded-full py-1.5 transition",
+            "rounded-full px-2 py-2 transition",
             opt.next === isNextWeek
-              ? "bg-white text-stone-900 shadow-sm"
-              : "text-stone-500"
+              ? "bg-navy text-white shadow-sm"
+              : "text-stone-500 active:bg-stone-100/80"
           )}
         >
           {opt.label}
