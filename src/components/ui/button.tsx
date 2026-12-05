@@ -9,7 +9,8 @@ type Variant =
   | "teal"
   | "emerald"
   | "amber"
-  | "sky";
+  | "sky"
+  | "rose";
 type Size = "sm" | "md" | "lg";
 
 const variants: Record<Variant, string> = {
@@ -26,6 +27,7 @@ const variants: Record<Variant, string> = {
   amber:
     "bg-amber-600 text-white hover:bg-amber-700 focus-visible:ring-amber-600",
   sky: "bg-sky-600 text-white hover:bg-sky-700 focus-visible:ring-sky-600",
+  rose: "bg-rose-600 text-white hover:bg-rose-700 focus-visible:ring-rose-600",
 };
 
 const sizes: Record<Size, string> = {

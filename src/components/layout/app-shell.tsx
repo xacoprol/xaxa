@@ -5,6 +5,7 @@ import {
   BookHeart,
   ChefHat,
   LogOut,
+  PiggyBank,
   Settings,
   ShoppingCart,
   UtensilsCrossed,
@@ -14,19 +15,49 @@ import { BrandLogo } from "@/components/brand/logo";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 
-/**
- * De momento la app se centra en Menús: cada pestaña es una vista de /menus
- * (?tab=…). Gastos e Hipoteca siguen en el código pero ocultos.
- */
-const nav = [
-  { href: "/menus", tab: "menu", label: "Menú", icon: UtensilsCrossed },
-  { href: "/menus?tab=preparar", tab: "preparar", label: "Preparar", icon: ChefHat },
-  { href: "/menus?tab=compra", tab: "compra", label: "Compra", icon: ShoppingCart },
-  { href: "/menus?tab=recetas", tab: "recetas", label: "Recetas", icon: BookHeart },
-  { href: "/menus?tab=ajustes", tab: "ajustes", label: "Ajustes", icon: Settings },
-] as const;
+type NavItem = {
+  href: string;
+  tab: string;
+  label: string;
+  icon: typeof UtensilsCrossed;
+  /** menus = vista ?tab= en /menus; route = otra página */
+  kind: "menus" | "route";
+};
 
-export type MenusTab = (typeof nav)[number]["tab"];
+const nav: NavItem[] = [
+  { href: "/menus", tab: "menu", label: "Menú", icon: UtensilsCrossed, kind: "menus" },
+  {
+    href: "/menus?tab=preparar",
+    tab: "preparar",
+    label: "Preparar",
+    icon: ChefHat,
+    kind: "menus",
+  },
+  {
+    href: "/menus?tab=compra",
+    tab: "compra",
+    label: "Compra",
+    icon: ShoppingCart,
+    kind: "menus",
+  },
+  {
+    href: "/menus?tab=recetas",
+    tab: "recetas",
+    label: "Recetas",
+    icon: BookHeart,
+    kind: "menus",
+  },
+  { href: "/hucha", tab: "hucha", label: "Hucha", icon: PiggyBank, kind: "route" },
+  {
+    href: "/menus?tab=ajustes",
+    tab: "ajustes",
+    label: "Ajustes",
+    icon: Settings,
+    kind: "menus",
+  },
+];
+
+export type MenusTab = "menu" | "preparar" | "compra" | "recetas" | "ajustes";
 
 const ME_KEY = "xaxa-me";
 
@@ -53,9 +84,13 @@ function writeMeCache(info: MeInfo) {
 }
 
 function activeTab(pathname: string, tabParam: string | null): string | null {
+  if (pathname === "/hucha") return "hucha";
   if (pathname === "/configuracion") return "ajustes";
   if (pathname !== "/menus") return null;
-  return nav.some((n) => n.tab === tabParam) ? tabParam : "menu";
+  if (tabParam && nav.some((n) => n.kind === "menus" && n.tab === tabParam)) {
+    return tabParam;
+  }
+  return "menu";
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -93,10 +128,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Precarga TODAS las secciones al entrar (y al volver a la app)
   useEffect(() => {
     function warm() {
       router.prefetch("/menus");
+      router.prefetch("/hucha");
     }
     warm();
     const onFocus = () => warm();
@@ -109,14 +144,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [router]);
 
-  function go(item: (typeof nav)[number]) {
+  function go(item: NavItem) {
     if (displayTab === item.tab && !isPending) {
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
-    setDisplayTab(item.tab); // pestaña activa al instante
+    setDisplayTab(item.tab);
+
+    if (item.kind === "route") {
+      startTransition(() => {
+        router.push(item.href);
+      });
+      return;
+    }
+
     if (pathname === "/menus") {
-      // Misma página: cambio instantáneo sin ir al servidor (mantiene la semana)
       const params = new URLSearchParams();
       if (item.tab !== "menu") params.set("tab", item.tab);
       if (searchParams.get("week") === "next") params.set("week", "next");
@@ -125,6 +167,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.scrollTo({ top: 0 });
       return;
     }
+
     startTransition(() => {
       router.push(item.href);
     });
@@ -223,7 +266,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {/* Tab bar fija — cristal iOS */}
       <nav
         aria-label="Secciones"
         className="pointer-events-none fixed inset-x-0 bottom-0 z-50 md:hidden"
@@ -232,10 +274,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           WebkitTransform: "translateZ(0)",
         }}
       >
-        <div className="pointer-events-auto flex justify-center px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
+        <div className="pointer-events-auto flex justify-center px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
           <ul
             className={cn(
-              "ios-glass flex w-full max-w-[24rem] items-stretch gap-0.5 p-1.5",
+              "ios-glass flex w-full max-w-[26rem] items-stretch gap-0.5 p-1.5",
               "rounded-full"
             )}
           >
@@ -247,8 +289,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <button
                     type="button"
                     onClick={() => go(item)}
+                    onPointerEnter={() => router.prefetch(item.href.split("?")[0])}
+                    onTouchStart={() => router.prefetch(item.href.split("?")[0])}
                     className={cn(
-                      "flex w-full flex-col items-center gap-0.5 rounded-full px-1 py-2 text-[10px] font-medium transition-all duration-200",
+                      "flex w-full flex-col items-center gap-0.5 rounded-full px-0.5 py-2 text-[9px] font-medium transition-all duration-200 sm:text-[10px]",
                       active
                         ? "bg-white/70 text-navy shadow-[0_1px_4px_rgba(16,32,56,0.08)]"
                         : "text-stone-500/90 active:bg-white/35"

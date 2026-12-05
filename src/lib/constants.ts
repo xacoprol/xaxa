@@ -35,6 +35,16 @@ export const MODULE_ACCENTS = {
     ring: "ring-sky-500",
     hex: "#3b82c4",
   },
+  hucha: {
+    name: "Hucha",
+    color: "amber",
+    bg: "bg-amber-500",
+    bgSoft: "bg-amber-50",
+    text: "text-amber-800",
+    border: "border-amber-200",
+    ring: "ring-amber-400",
+    hex: "#e8a317",
+  },
 } as const;
 
 export const DEFAULT_CATEGORIES = [

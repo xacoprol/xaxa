@@ -38,6 +38,11 @@ enum MortgageEntryStatus {
   CERRADO
 }
 
+enum HuchaKind {
+  IN
+  EMPTY
+}
+
 model User {
   id        String   @id @db.Uuid // = auth.users.id de Supabase
   email     String   @unique
@@ -53,6 +58,7 @@ model User {
   pushSubscriptions PushSubscription[]
   favoriteMeals    Meal[]              @relation("MealFavoritedBy")
   mortgageEntries  MortgageEntry[]     @relation("MortgageEntryCreatedBy")
+  huchaDeposits    HuchaDeposit[]      @relation("HuchaDepositDepositedBy")
 }
 
 model Household {
@@ -70,6 +76,7 @@ model Household {
   mortgage          Mortgage?
   mortgageEntries   MortgageEntry[]
   ingredientPrices  IngredientPrice[]
+  huchaDeposits     HuchaDeposit[]
 }
 
 model HouseholdMember {
@@ -310,6 +317,26 @@ model IngredientPrice {
 
   @@unique([householdId, nameKey])
   @@index([householdId])
+}
+
+/// Movimientos de la hucha familiar (caja Mario): ingresos y vaciados
+model HuchaDeposit {
+  id            String    @id @default(cuid())
+  householdId   String
+  kind          HuchaKind @default(IN)
+  amount        Decimal   @db.Decimal(12, 2)
+  date          DateTime  @db.Date
+  note          String?
+  depositedById String    @db.Uuid
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  depositedBy User      @relation("HuchaDepositDepositedBy", fields: [depositedById], references: [id])
+
+  @@index([householdId, createdAt])
+  @@index([householdId, date])
+  @@index([depositedById])
 }
 
 /// Suscripción Web Push de un dispositivo (recordatorio del domingo)
