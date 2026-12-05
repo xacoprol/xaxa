@@ -1,11 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  CalendarPlus,
   Check,
   ChefHat,
-  ChevronDown,
   ChevronRight,
   Clock,
   Heart,
@@ -14,6 +21,7 @@ import {
   LogOut,
   Receipt,
   RefreshCw,
+  Snowflake,
   Sparkles,
   Users,
   UtensilsCrossed,
@@ -25,16 +33,29 @@ import { PreferencesForm } from "@/components/menus/preferences-form";
 import { DAY_LABELS, mondayBasedDayIndex } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { estimateLineCost } from "@/lib/menus/aggregate-quantities";
-import type { PrepPlan } from "@/lib/menus/prep-plan";
+import type { PrepDish, PrepMode, PrepPlan } from "@/lib/menus/prep-plan";
+import { PushReminder } from "@/components/menus/push-reminder";
 
 type Difficulty = "FACIL" | "MEDIA" | "ELABORADA";
 
-type MenusTab = "menu" | "compra" | "recetas" | "ajustes";
+type MenusTab = "menu" | "preparar" | "compra" | "recetas" | "ajustes";
 
 function parseTab(raw: string | null): MenusTab {
-  return raw === "compra" || raw === "recetas" || raw === "ajustes"
+  return raw === "preparar" ||
+    raw === "compra" ||
+    raw === "recetas" ||
+    raw === "ajustes"
     ? raw
     : "menu";
+}
+
+/** URL de /menus manteniendo pestaña y semana. */
+function menusHref(tab: MenusTab, nextWeek: boolean) {
+  const params = new URLSearchParams();
+  if (tab !== "menu") params.set("tab", tab);
+  if (nextWeek) params.set("week", "next");
+  const q = params.toString();
+  return q ? `/menus?${q}` : "/menus";
 }
 
 const DAY_LETTERS = ["L", "M", "X", "J", "V", "S", "D"];
@@ -234,21 +255,29 @@ type PreferenceInitial = {
   extraNotes: string | null;
   weekdayMaxMins: number;
   equipment: string[];
-  batchCooking: boolean;
+  prepMode: PrepMode;
   newMealsPercent: number;
 };
 
 export function MenusView({
   weekStartIso,
+  isNextWeek,
+  nextWeekReady,
   meals: initialMeals,
   prepPlan: initialPrepPlan,
   preferenceInitial,
 }: {
   weekStartIso: string;
+  /** Se está viendo la semana que viene (?week=next) */
+  isNextWeek: boolean;
+  /** Ya existe menú para la semana que viene */
+  nextWeekReady: boolean;
   prepPlan: PrepPlan | null;
   meals: Meal[];
   preferenceInitial: PreferenceInitial | null;
 }) {
+  const router = useRouter();
+  const [weekPending, startWeekTransition] = useTransition();
   const [meals, setMeals] = useState<Meal[]>(initialMeals);
   const [prepPlan, setPrepPlan] = useState<PrepPlan | null>(initialPrepPlan);
   const [generating, setGenerating] = useState(false);
@@ -358,8 +387,34 @@ export function MenusView({
   }, [shopping, checked]);
 
 
-  const todayDay = mondayBasedDayIndex(new Date());
-  const [selectedDay, setSelectedDay] = useState(todayDay);
+  const realToday = mondayBasedDayIndex(new Date());
+  /** -1 si se está viendo la semana que viene */
+  const todayDay = isNextWeek ? -1 : realToday;
+  const isWeekend = realToday >= 5;
+  const [selectedDay, setSelectedDay] = useState(isNextWeek ? 0 : realToday);
+  useEffect(() => {
+    setSelectedDay(isNextWeek ? 0 : mondayBasedDayIndex(new Date()));
+  }, [weekStartIso, isNextWeek]);
+
+  /** Platos que se dejan hechos el domingo (modo "todo"), por día y tipo. */
+  const prepDishes = useMemo(() => {
+    const map = new Map<string, PrepDish>();
+    for (const d of prepPlan?.dishes ?? []) {
+      map.set(`${d.dayOfWeek}-${d.mealType}`, d);
+    }
+    return map;
+  }, [prepPlan]);
+
+  /** Lo que hay que sacar del congelador hoy para mañana. */
+  const thawTonight = useMemo(() => {
+    const tomorrow = selectedDay + 1;
+    if (tomorrow > 6) return [];
+    return meals.filter(
+      (m) =>
+        m.dayOfWeek === tomorrow &&
+        prepDishes.get(`${m.dayOfWeek}-${m.mealType}`)?.storage === "congelador"
+    );
+  }, [meals, prepDishes, selectedDay]);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
   // Fechas de la semana (para la tira de días)
@@ -791,12 +846,15 @@ export function MenusView({
   }
 
   function setTab(next: MenusTab) {
-    window.history.pushState(
-      null,
-      "",
-      next === "menu" ? "/menus" : `/menus?tab=${next}`
-    );
+    window.history.pushState(null, "", menusHref(next, isNextWeek));
     window.scrollTo({ top: 0 });
+  }
+
+  /** Cambia entre esta semana y la que viene (carga del servidor). */
+  function goWeek(next: boolean, nextTab: MenusTab = tab) {
+    startWeekTransition(() => {
+      router.push(menusHref(nextTab, next));
+    });
   }
 
   async function signOut() {
@@ -835,12 +893,19 @@ export function MenusView({
         <div onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd}>
           {meals.length === 0 && !generating ? (
             <div className="flex min-h-[60dvh] flex-col items-center justify-center gap-5 px-4 text-center">
+              <WeekSwitch
+                isNextWeek={isNextWeek}
+                pending={weekPending}
+                onChange={(next) => goWeek(next)}
+              />
               <span className="flex h-16 w-16 items-center justify-center rounded-3xl bg-amber-100 text-amber-700">
                 <UtensilsCrossed className="h-8 w-8" />
               </span>
               <div className="space-y-1.5">
                 <h1 className="font-display text-2xl font-semibold text-stone-900">
-                  Aún no hay menú esta semana
+                  {isNextWeek
+                    ? "Aún no hay menú para la semana que viene"
+                    : "Aún no hay menú esta semana"}
                 </h1>
                 <p className="text-sm text-stone-500">
                   En un minuto tendréis comidas y cenas de toda la semana y la
@@ -853,7 +918,7 @@ export function MenusView({
                 onClick={() => void generate()}
               >
                 <Sparkles className="h-5 w-5" />
-                Crear menú de la semana
+                {isNextWeek ? "Crear menú de la próxima semana" : "Crear menú de la semana"}
               </Button>
               <button
                 type="button"
@@ -866,6 +931,12 @@ export function MenusView({
           ) : (
             <>
               <div className="sticky top-0 z-30 -mx-4 -mt-[max(0.75rem,env(safe-area-inset-top))] bg-[#eef5f2]/90 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-md md:top-14 md:mt-0 md:pt-2">
+                <WeekSwitch
+                  isNextWeek={isNextWeek}
+                  pending={weekPending}
+                  onChange={(next) => goWeek(next)}
+                  className="mb-2"
+                />
                 <div className="grid grid-cols-7 gap-1">
                   {DAY_LETTERS.map((label, d) => {
                     const active = d === selectedDay;
@@ -912,6 +983,36 @@ export function MenusView({
                 )}
               </div>
 
+              {!isNextWeek && isWeekend && !nextWeekReady && !generating && (
+                <button
+                  type="button"
+                  onClick={() => goWeek(true)}
+                  className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-navy px-4 py-3 text-left text-white shadow-soft"
+                >
+                  <CalendarPlus className="h-5 w-5 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold">
+                      Toca planificar la semana que viene
+                    </span>
+                    <span className="block text-xs text-white/70">
+                      Crea el menú y haced la compra antes del domingo
+                    </span>
+                  </span>
+                  <ChevronRight className="h-5 w-5 shrink-0" />
+                </button>
+              )}
+
+              {thawTonight.length > 0 && !generating && (
+                <p className="mt-3 flex gap-2 rounded-2xl bg-sky-50 px-4 py-3 text-sm text-sky-900">
+                  <Snowflake className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    {selectedDay === todayDay ? "Esta noche" : "La noche antes"},
+                    saca del congelador:{" "}
+                    <strong>{thawTonight.map((m) => m.name).join(" y ")}</strong>
+                  </span>
+                </p>
+              )}
+
               {generating ? (
                 <div className="mt-6 flex flex-col items-center gap-3 rounded-3xl bg-white/80 px-6 py-12 text-center shadow-soft">
                   <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
@@ -929,6 +1030,7 @@ export function MenusView({
                       key={slot.type}
                       label={slot.label}
                       meal={slot.meal}
+                      prepDish={prepDishes.get(`${selectedDay}-${slot.type}`)}
                       loading={!!slot.meal && regenMealId === slot.meal.id}
                       onOpen={openMeal}
                       onFavorite={toggleFavorite}
@@ -938,13 +1040,26 @@ export function MenusView({
               )}
 
               {prepPlan && !generating && (
-                <div className="mt-4">
-                  <PrepPlanCard
-                    plan={prepPlan}
-                    meals={meals}
-                    highlight={selectedDay === 6}
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab("preparar")}
+                  className="mt-4 flex w-full items-center gap-3 rounded-2xl border border-teal-200/70 bg-teal-50/70 px-4 py-3 text-left"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white">
+                    <ChefHat className="h-5 w-5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold text-stone-900">
+                      {prepPlan.mode === "todo"
+                        ? "Cocinar la semana el domingo"
+                        : "Preparar bases el domingo"}
+                    </span>
+                    <span className="block text-xs text-stone-600">
+                      {prepPlan.totalMins} min · ver pasos ordenados
+                    </span>
+                  </span>
+                  <ChevronRight className="h-5 w-5 shrink-0 text-stone-400" />
+                </button>
               )}
 
               {!generating && (
@@ -973,6 +1088,23 @@ export function MenusView({
             </>
           )}
         </div>
+      )}
+
+      {/* ———————————— PREPARAR ———————————— */}
+      {tab === "preparar" && (
+        <PrepTab
+          plan={prepPlan}
+          meals={meals}
+          weekStartIso={weekStartIso}
+          isNextWeek={isNextWeek}
+          isWeekend={isWeekend}
+          prepMode={preferenceInitial?.prepMode ?? "bases"}
+          weekPending={weekPending}
+          onOpenMeal={openMeal}
+          onGoWeek={(next) => goWeek(next, "preparar")}
+          onGoMenu={() => setTab("menu")}
+          onGoSettings={() => setTab("ajustes")}
+        />
       )}
 
       {/* ———————————— COMPRA ———————————— */}
@@ -1137,6 +1269,7 @@ export function MenusView({
           <div className="rounded-3xl bg-white p-4 shadow-soft sm:p-6">
             <PreferencesForm initial={preferenceInitial} />
           </div>
+          <PushReminder />
           <div className="divide-y divide-stone-100 overflow-hidden rounded-3xl bg-white shadow-soft">
             <a
               href="/configuracion"
@@ -1371,6 +1504,11 @@ export function MenusView({
       {selected && (
         <RecipeSheet
           item={selected}
+          prepDish={
+            selected.kind === "meal"
+              ? prepDishes.get(`${selected.dayOfWeek}-${selected.mealType}`)
+              : undefined
+          }
           onClose={() => setSelected(null)}
           onFavorite={
             selected.kind === "meal"
@@ -1536,6 +1674,49 @@ function MealPhoto({
   );
 }
 
+function WeekSwitch({
+  isNextWeek,
+  pending,
+  onChange,
+  className,
+}: {
+  isNextWeek: boolean;
+  pending?: boolean;
+  onChange: (nextWeek: boolean) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "grid w-full max-w-xs grid-cols-2 rounded-full bg-stone-200/70 p-1 text-sm font-medium",
+        pending && "opacity-60",
+        className
+      )}
+    >
+      {[
+        { next: false, label: "Esta semana" },
+        { next: true, label: "Próxima" },
+      ].map((opt) => (
+        <button
+          key={opt.label}
+          type="button"
+          disabled={pending}
+          onClick={() => opt.next !== isNextWeek && onChange(opt.next)}
+          aria-pressed={opt.next === isNextWeek}
+          className={cn(
+            "rounded-full py-1.5 transition",
+            opt.next === isNextWeek
+              ? "bg-white text-stone-900 shadow-sm"
+              : "text-stone-500"
+          )}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const SHORT_DAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 const MEAL_TYPE_SHORT: Record<Meal["mealType"], string> = {
   DESAYUNO: "desayuno",
@@ -1543,22 +1724,63 @@ const MEAL_TYPE_SHORT: Record<Meal["mealType"], string> = {
   CENA: "cena",
 };
 
-function PrepPlanCard({
+function loadPrepDone(weekStartIso: string): Set<number> {
+  try {
+    const raw = localStorage.getItem(`xaxa-prep-${weekStartIso.slice(0, 10)}`);
+    return new Set(raw ? (JSON.parse(raw) as number[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function PrepTab({
   plan,
   meals,
-  highlight,
+  weekStartIso,
+  isNextWeek,
+  isWeekend,
+  prepMode,
+  weekPending,
+  onOpenMeal,
+  onGoWeek,
+  onGoMenu,
+  onGoSettings,
 }: {
-  plan: PrepPlan;
+  plan: PrepPlan | null;
   meals: Meal[];
-  /** Domingo: se muestra abierta y destacada */
-  highlight?: boolean;
+  weekStartIso: string;
+  isNextWeek: boolean;
+  isWeekend: boolean;
+  prepMode: PrepMode;
+  weekPending: boolean;
+  onOpenMeal: (m: Meal) => void;
+  onGoWeek: (next: boolean) => void;
+  onGoMenu: () => void;
+  onGoSettings: () => void;
 }) {
-  const [open, setOpen] = useState(!!highlight);
+  const [done, setDone] = useState<Set<number>>(() => new Set());
   useEffect(() => {
-    if (highlight) setOpen(true);
-  }, [highlight]);
+    setDone(loadPrepDone(weekStartIso));
+  }, [weekStartIso]);
 
-  // Para qué platos sirve cada base (se calcula con los platos actuales)
+  function toggleStep(i: number) {
+    setDone((prev) => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      try {
+        localStorage.setItem(
+          `xaxa-prep-${weekStartIso.slice(0, 10)}`,
+          JSON.stringify(Array.from(next))
+        );
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }
+
+  // Para qué platos sirve cada base (modo "bases")
   const usage = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const m of [...meals].sort(
@@ -1574,43 +1796,137 @@ function PrepPlanCard({
     return map;
   }, [meals]);
 
-  return (
-    <section className="overflow-hidden rounded-2xl border border-teal-200/70 bg-teal-50/60">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left"
-        aria-expanded={open}
-      >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white">
-          <ChefHat className="h-5 w-5" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block font-display text-base font-semibold text-stone-900">
-            {highlight ? "Hoy toca preparar" : "Preparar el domingo"}
-            <span className="ml-1.5 font-sans text-sm font-normal text-stone-500">
-              {plan.totalMins} min
-            </span>
-          </span>
-          <span className="block truncate text-xs text-stone-600">
-            {plan.bases.map((b) => b.name).join(" · ")}
-          </span>
-        </span>
-        <ChevronDown
-          className={cn(
-            "h-5 w-5 shrink-0 text-stone-500 transition",
-            open && "rotate-180"
-          )}
-        />
-      </button>
+  const dishes = useMemo(
+    () =>
+      (plan?.dishes ?? [])
+        .map((d) => ({
+          ...d,
+          meal: meals.find(
+            (m) => m.dayOfWeek === d.dayOfWeek && m.mealType === d.mealType
+          ),
+        }))
+        .sort(
+          (a, b) =>
+            a.dayOfWeek - b.dayOfWeek || a.mealType.localeCompare(b.mealType)
+        ),
+    [plan, meals]
+  );
 
-      {open && (
-        <div className="space-y-5 border-t border-teal-200/70 bg-white/70 px-4 pb-5 pt-4">
-          <ul className="space-y-2.5">
+  const header = (
+    <div className="space-y-3">
+      <WeekSwitch
+        isNextWeek={isNextWeek}
+        pending={weekPending}
+        onChange={onGoWeek}
+      />
+      <div>
+        <h1 className="font-display text-2xl font-semibold text-stone-900">
+          {plan?.mode === "todo" ? "Cocinar la semana" : "Preparar el domingo"}
+        </h1>
+        <p className="text-sm text-stone-500">
+          {plan
+            ? `${plan.totalMins} min · ${done.size} de ${plan.steps.length} pasos hechos`
+            : isNextWeek
+              ? "Para la semana que viene"
+              : "Para esta semana"}
+        </p>
+      </div>
+      {!isNextWeek && isWeekend && (
+        <button
+          type="button"
+          onClick={() => onGoWeek(true)}
+          className="flex w-full items-center gap-3 rounded-2xl bg-navy px-4 py-3 text-left text-white"
+        >
+          <CalendarPlus className="h-5 w-5 shrink-0" />
+          <span className="min-w-0 flex-1 text-sm">
+            Lo de este domingo es para <strong>la semana que viene</strong>
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0" />
+        </button>
+      )}
+    </div>
+  );
+
+  if (!plan) {
+    return (
+      <div className="space-y-4">
+        {header}
+        {prepMode === "ninguna" ? (
+          <EmptyHint
+            text="Ahora mismo cocináis cada día. Si preferís dejarlo todo hecho el domingo, cambiadlo en Ajustes y cread el menú de nuevo."
+            action="Ir a Ajustes"
+            onAction={onGoSettings}
+          />
+        ) : (
+          <EmptyHint
+            text={
+              meals.length
+                ? "Este menú se creó sin preparación de domingo. Crea un menú nuevo para la semana y aparecerá aquí, en orden."
+                : "Cuando creéis el menú, aquí aparecerá todo lo que hay que cocinar el domingo, en orden."
+            }
+            action="Ir al menú"
+            onAction={onGoMenu}
+          />
+        )}
+        <PushReminder />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {header}
+
+      {plan.mode === "todo" && dishes.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold text-stone-800">
+            Qué dejáis hecho ({dishes.length} táperes)
+          </h2>
+          <ul className="divide-y divide-stone-100 overflow-hidden rounded-3xl bg-white shadow-soft">
+            {dishes.map((d) => (
+              <li key={`${d.dayOfWeek}-${d.mealType}`}>
+                <button
+                  type="button"
+                  disabled={!d.meal}
+                  onClick={() => d.meal && onOpenMeal(d.meal)}
+                  className="flex w-full items-center gap-3 px-4 py-3 text-left"
+                >
+                  <span className="w-16 shrink-0 text-xs font-medium uppercase leading-tight text-stone-400">
+                    {SHORT_DAYS[d.dayOfWeek]}
+                    <br />
+                    {MEAL_TYPE_SHORT[d.mealType]}
+                  </span>
+                  <span className="min-w-0 flex-1 text-sm font-medium text-stone-900">
+                    {d.meal?.name ?? "—"}
+                  </span>
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
+                      d.storage === "congelador"
+                        ? "bg-sky-50 text-sky-800"
+                        : "bg-teal-50 text-teal-800"
+                    )}
+                  >
+                    {d.storage === "congelador" && <Snowflake className="h-3 w-3" />}
+                    {d.storage === "congelador" ? "Congelador" : "Nevera"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {plan.mode !== "todo" && plan.bases.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold text-stone-800">
+            Bases para la semana
+          </h2>
+          <ul className="space-y-2">
             {plan.bases.map((b) => {
               const usedIn = usage.get(b.name.toLowerCase()) ?? [];
               return (
-                <li key={b.name} className="text-sm">
+                <li key={b.name} className="rounded-2xl bg-white px-4 py-3 text-sm shadow-soft">
                   <p className="font-medium text-stone-900">
                     {b.name}
                     {b.keepsDays != null && (
@@ -1619,13 +1935,8 @@ function PrepPlanCard({
                       </span>
                     )}
                   </p>
-                  {b.howTo && (
-                    <p className="text-xs leading-relaxed text-stone-600">
-                      {b.howTo}
-                    </p>
-                  )}
                   {(b.ingredients?.length ?? 0) > 0 && (
-                    <p className="text-xs leading-relaxed text-stone-500">
+                    <p className="mt-0.5 text-xs leading-relaxed text-stone-500">
                       {b.ingredients!.map(formatIngredient).join(" · ")}
                     </p>
                   )}
@@ -1638,37 +1949,88 @@ function PrepPlanCard({
               );
             })}
           </ul>
-
-          <div>
-            <h4 className="text-sm font-semibold text-stone-800">
-              Paso a paso
-            </h4>
-            <ol className="mt-2 space-y-2.5">
-              {plan.steps.map((step, i) => (
-                <li key={i} className="flex gap-3 text-sm text-stone-700">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal-600 text-[11px] font-semibold text-white">
-                    {i + 1}
-                  </span>
-                  <span className="pt-0.5 leading-relaxed">{step}</span>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </div>
+        </section>
       )}
-    </section>
+
+      <section className="space-y-2">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-sm font-semibold text-stone-800">Paso a paso</h2>
+          {done.size > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setDone(new Set());
+                try {
+                  localStorage.removeItem(`xaxa-prep-${weekStartIso.slice(0, 10)}`);
+                } catch {
+                  // ignore
+                }
+              }}
+              className="text-xs text-stone-500 underline underline-offset-4"
+            >
+              Empezar de nuevo
+            </button>
+          )}
+        </div>
+        <ol className="space-y-2">
+          {plan.steps.map((step, i) => {
+            const isDone = done.has(i);
+            const tagMatch = step.match(/^\s*\[([^\]]+)\]\s*/);
+            const tag = tagMatch?.[1];
+            const text = tagMatch ? step.slice(tagMatch[0].length) : step;
+            return (
+              <li key={i}>
+                <button
+                  type="button"
+                  onClick={() => toggleStep(i)}
+                  aria-pressed={isDone}
+                  className={cn(
+                    "flex w-full items-start gap-3 rounded-2xl bg-white px-3 py-3 text-left shadow-soft transition",
+                    isDone && "opacity-50"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border-2 text-xs font-semibold",
+                      isDone
+                        ? "border-teal bg-teal text-white"
+                        : "border-stone-300 text-stone-500"
+                    )}
+                  >
+                    {isDone ? <Check className="h-4 w-4" strokeWidth={3} /> : i + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 pt-0.5 text-sm leading-relaxed text-stone-700">
+                    {tag && (
+                      <span className="mb-0.5 block text-xs font-semibold uppercase tracking-wide text-amber-700">
+                        {tag}
+                      </span>
+                    )}
+                    <span className={cn(isDone && "line-through")}>{text}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      <PushReminder />
+    </div>
   );
 }
 
 function DayMealRow({
   label,
   meal,
+  prepDish,
   loading,
   onOpen,
   onFavorite,
 }: {
   label: string;
   meal?: Meal;
+  /** Plato que se deja hecho el domingo (modo "todo") */
+  prepDish?: PrepDish;
   loading?: boolean;
   onOpen: (m: Meal) => void;
   onFavorite: (id: string) => void;
@@ -1723,10 +2085,26 @@ function DayMealRow({
                 Recetario
               </span>
             )}
-            {(meal.usesPrep?.length ?? 0) > 0 && (
-              <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-teal-800">
-                Del domingo
+            {prepDish ? (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5",
+                  prepDish.storage === "congelador"
+                    ? "bg-sky-50 text-sky-800"
+                    : "bg-teal-50 text-teal-800"
+                )}
+              >
+                {prepDish.storage === "congelador" && (
+                  <Snowflake className="h-3 w-3" />
+                )}
+                Táper del domingo
               </span>
+            ) : (
+              (meal.usesPrep?.length ?? 0) > 0 && (
+                <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-teal-800">
+                  Del domingo
+                </span>
+              )
             )}
           </span>
         </span>
@@ -1772,6 +2150,7 @@ function EmptyHint({
 
 function RecipeSheet({
   item,
+  prepDish,
   onClose,
   onFavorite,
   onRemoveRecipe,
@@ -1781,6 +2160,7 @@ function RecipeSheet({
   photoLoading,
 }: {
   item: DetailItem;
+  prepDish?: PrepDish;
   onClose: () => void;
   onFavorite?: () => void;
   onRemoveRecipe?: () => void;
@@ -1896,6 +2276,24 @@ function RecipeSheet({
                   {t}
                 </span>
               ))}
+            </div>
+          )}
+
+          {prepDish && (
+            <div className="mt-4 rounded-xl bg-teal-50 px-3 py-2.5 text-sm text-teal-900">
+              <p className="flex items-center gap-2 font-medium">
+                <ChefHat className="h-4 w-4 shrink-0" />
+                Se cocina el domingo · táper en{" "}
+                {prepDish.storage === "congelador" ? "el congelador" : "la nevera"}
+              </p>
+              {prepDish.reheat && (
+                <p className="mt-1 pl-6">Ese día: {prepDish.reheat}</p>
+              )}
+              {prepDish.storage === "congelador" && (
+                <p className="mt-1 pl-6">
+                  Sácalo a la nevera la noche anterior.
+                </p>
+              )}
             </div>
           )}
 

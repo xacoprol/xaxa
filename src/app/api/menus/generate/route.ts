@@ -8,7 +8,7 @@ import {
   type GeneratedMeal,
   type LibraryRecipe,
 } from "@/lib/menus/openai";
-import { parsePrepPlan } from "@/lib/menus/prep-plan";
+import { asPrepMode, parsePrepPlan } from "@/lib/menus/prep-plan";
 import { z } from "zod";
 import { Prisma, type Recipe } from "@prisma/client";
 
@@ -165,7 +165,7 @@ export async function POST(request: Request) {
           extraNotes: p.extraNotes,
           weekdayMaxMins: p.weekdayMaxMins,
           equipment: p.equipment,
-          batchCooking: p.batchCooking,
+          prepMode: asPrepMode(p.prepMode),
           newMealsPercent: p.newMealsPercent,
         }))
       : ctx.members.map((m) => ({
@@ -177,7 +177,7 @@ export async function POST(request: Request) {
           extraNotes: null as string | null,
           weekdayMaxMins: 25,
           equipment: [] as string[],
-          batchCooking: true,
+          prepMode: "bases" as const,
           newMealsPercent: 30,
         }));
 

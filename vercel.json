@@ -6,6 +6,14 @@
     {
       "path": "/api/cron/keepalive",
       "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/sunday-reminder",
+      "schedule": "0 16 * * 0"
+    },
+    {
+      "path": "/api/cron/sunday-reminder",
+      "schedule": "0 17 * * 0"
     }
   ]
 }

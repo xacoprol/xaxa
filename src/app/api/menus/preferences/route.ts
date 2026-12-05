@@ -26,7 +26,7 @@ export async function PUT(request: Request) {
     extraNotes: z.string().optional().nullable(),
     weekdayMaxMins: z.number().int().min(10).max(90).default(25),
     equipment: z.array(z.string().trim().min(1)).max(20).default([]),
-    batchCooking: z.boolean().default(true),
+    prepMode: z.enum(["ninguna", "bases", "todo"]).default("bases"),
     newMealsPercent: z.number().int().min(0).max(100).default(30),
   });
 
@@ -35,16 +35,22 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
 
+  // batchCooking se mantiene sincronizado por compatibilidad
+  const data = {
+    ...parsed.data,
+    batchCooking: parsed.data.prepMode !== "ninguna",
+  };
+
   const preference = await prisma.menuPreference.upsert({
     where: { userId: ctx.user.id },
     create: {
       userId: ctx.user.id,
-      ...parsed.data,
+      ...data,
       goal: parsed.data.goal ?? null,
       extraNotes: parsed.data.extraNotes ?? null,
     },
     update: {
-      ...parsed.data,
+      ...data,
       goal: parsed.data.goal ?? null,
       extraNotes: parsed.data.extraNotes ?? null,
     },

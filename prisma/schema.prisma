@@ -50,6 +50,7 @@ model User {
   expensesPaid     Expense[]           @relation("ExpensePaidBy")
   expenseSplits    ExpenseSplit[]
   menuPreference   MenuPreference?
+  pushSubscriptions PushSubscription[]
   favoriteMeals    Meal[]              @relation("MealFavoritedBy")
   mortgageEntries  MortgageEntry[]     @relation("MortgageEntryCreatedBy")
 }
@@ -149,6 +150,8 @@ model MenuPreference {
   equipment       String[] @default([])
   /// Preparar bases el domingo para montar platos rápidos entre semana
   batchCooking    Boolean  @default(true)
+  /// Cómo se cocina: "ninguna" (cada día), "bases" (bases el domingo), "todo" (todos los platos el domingo)
+  prepMode        String   @default("bases")
   /// % de platos nuevos por semana; el resto sale del recetario (favoritos)
   newMealsPercent Int      @default(30)
   updatedAt       DateTime @updatedAt
@@ -307,4 +310,18 @@ model IngredientPrice {
 
   @@unique([householdId, nameKey])
   @@index([householdId])
+}
+
+/// Suscripción Web Push de un dispositivo (recordatorio del domingo)
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String   @db.Uuid
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

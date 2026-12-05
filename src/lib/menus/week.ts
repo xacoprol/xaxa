@@ -32,3 +32,23 @@ export function parseWeekStart(raw?: string | null): Date {
   const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? currentWeekStart() : mondayUtc(date);
 }
+
+/** Lunes de la semana siguiente a la actual. */
+export function nextWeekStart(now = new Date()): Date {
+  const cur = currentWeekStart(now);
+  return new Date(cur.getTime() + 7 * 86_400_000);
+}
+
+/** Día de la semana en España (0 = lunes … 6 = domingo) y hora local. */
+export function spainNow(now = new Date()): { day: number; hour: number } {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TZ,
+    weekday: "short",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const wd = parts.find((p) => p.type === "weekday")?.value ?? "Mon";
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+  const day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(wd);
+  return { day: day < 0 ? 0 : day, hour };
+}

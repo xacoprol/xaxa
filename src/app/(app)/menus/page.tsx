@@ -1,14 +1,19 @@
 import { requireHousehold } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { MenusView } from "@/components/menus/menus-view";
-import { parsePrepPlan } from "@/lib/menus/prep-plan";
-import { currentWeekStart } from "@/lib/menus/week";
+import { asPrepMode, parsePrepPlan } from "@/lib/menus/prep-plan";
+import { currentWeekStart, nextWeekStart } from "@/lib/menus/week";
 
-export default async function MenusPage() {
+export default async function MenusPage({
+  searchParams,
+}: {
+  searchParams: { week?: string };
+}) {
   const { household, user } = await requireHousehold();
-  const weekStart = currentWeekStart();
+  const isNextWeek = searchParams.week === "next";
+  const weekStart = isNextWeek ? nextWeekStart() : currentWeekStart();
 
-  const [menu, preference] = await Promise.all([
+  const [menu, preference, nextWeekMeals] = await Promise.all([
     prisma.weeklyMenu.findUnique({
       where: {
         householdId_weekStart: {
@@ -51,15 +56,25 @@ export default async function MenusPage() {
         extraNotes: true,
         weekdayMaxMins: true,
         equipment: true,
-        batchCooking: true,
+        prepMode: true,
         newMealsPercent: true,
       },
     }),
+    // ¿Hay ya menú para la semana que viene? (aviso del fin de semana)
+    isNextWeek
+      ? Promise.resolve(0)
+      : prisma.meal.count({
+          where: {
+            weeklyMenu: { householdId: household.id, weekStart: nextWeekStart() },
+          },
+        }),
   ]);
 
   return (
     <MenusView
       weekStartIso={weekStart.toISOString()}
+      isNextWeek={isNextWeek}
+      nextWeekReady={isNextWeek || nextWeekMeals > 0}
       prepPlan={parsePrepPlan(menu?.prepPlan)}
       preferenceInitial={
         preference
@@ -71,7 +86,7 @@ export default async function MenusPage() {
               extraNotes: preference.extraNotes,
               weekdayMaxMins: preference.weekdayMaxMins,
               equipment: preference.equipment,
-              batchCooking: preference.batchCooking,
+              prepMode: asPrepMode(preference.prepMode),
               newMealsPercent: preference.newMealsPercent,
             }
           : null

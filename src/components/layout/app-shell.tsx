@@ -3,6 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   BookHeart,
+  ChefHat,
   LogOut,
   Settings,
   ShoppingCart,
@@ -19,6 +20,7 @@ import { createClient } from "@/lib/supabase/client";
  */
 const nav = [
   { href: "/menus", tab: "menu", label: "Menú", icon: UtensilsCrossed },
+  { href: "/menus?tab=preparar", tab: "preparar", label: "Preparar", icon: ChefHat },
   { href: "/menus?tab=compra", tab: "compra", label: "Compra", icon: ShoppingCart },
   { href: "/menus?tab=recetas", tab: "recetas", label: "Recetas", icon: BookHeart },
   { href: "/menus?tab=ajustes", tab: "ajustes", label: "Ajustes", icon: Settings },
@@ -114,8 +116,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
     setDisplayTab(item.tab); // pestaña activa al instante
     if (pathname === "/menus") {
-      // Misma página: cambio instantáneo sin ir al servidor
-      window.history.pushState(null, "", item.href);
+      // Misma página: cambio instantáneo sin ir al servidor (mantiene la semana)
+      const params = new URLSearchParams();
+      if (item.tab !== "menu") params.set("tab", item.tab);
+      if (searchParams.get("week") === "next") params.set("week", "next");
+      const q = params.toString();
+      window.history.pushState(null, "", q ? `/menus?${q}` : "/menus");
       window.scrollTo({ top: 0 });
       return;
     }
@@ -229,7 +235,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="pointer-events-auto flex justify-center px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
           <ul
             className={cn(
-              "ios-glass flex w-full max-w-[21rem] items-stretch gap-0.5 p-1.5",
+              "ios-glass flex w-full max-w-[24rem] items-stretch gap-0.5 p-1.5",
               "rounded-full"
             )}
           >

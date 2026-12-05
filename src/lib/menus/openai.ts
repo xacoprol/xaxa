@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import { z } from "zod";
 import { aggregateQuantities } from "@/lib/menus/aggregate-quantities";
-import type { PrepPlan } from "@/lib/menus/prep-plan";
+import type { PrepDish, PrepMode, PrepPlan } from "@/lib/menus/prep-plan";
 
 type MealTypeName = "DESAYUNO" | "COMIDA" | "CENA";
 
@@ -43,7 +43,19 @@ const prepPlanSchema = z.object({
         ingredients: z.array(ingredientSchema).optional().nullable(),
       })
     )
-    .min(1),
+    .optional()
+    .nullable(),
+  dishes: z
+    .array(
+      z.object({
+        dayOfWeek: z.number().int().min(0).max(6),
+        mealType: z.enum(["DESAYUNO", "COMIDA", "CENA"]),
+        storage: z.string().optional().nullable(),
+        reheat: z.string().optional().nullable(),
+      })
+    )
+    .optional()
+    .nullable(),
   steps: z.array(z.string()).min(1),
 });
 
@@ -92,7 +104,7 @@ export type PreferenceInput = {
   extraNotes: string | null;
   weekdayMaxMins: number;
   equipment: string[];
-  batchCooking: boolean;
+  prepMode: PrepMode;
   newMealsPercent: number;
 };
 
@@ -146,7 +158,7 @@ export type HouseholdRules = {
   weekdayMaxMins: number;
   weekendMaxMins: number;
   equipment: string[];
-  batchCooking: boolean;
+  prepMode: PrepMode;
   newMealsPercent: number;
   mealsPerWeek: number;
 };
@@ -158,7 +170,7 @@ export function combineRules(prefs: PreferenceInput[]): HouseholdRules {
       weekdayMaxMins: 25,
       weekendMaxMins: 45,
       equipment: [],
-      batchCooking: true,
+      prepMode: "bases",
       newMealsPercent: 30,
       mealsPerWeek: 14,
     };
@@ -174,7 +186,12 @@ export function combineRules(prefs: PreferenceInput[]): HouseholdRules {
     weekdayMaxMins,
     weekendMaxMins: weekdayMaxMins + 20,
     equipment,
-    batchCooking: prefs.some((p) => p.batchCooking),
+    // Si alguien quiere cocinar el domingo, manda la opción con más preparación
+    prepMode: prefs.some((p) => p.prepMode === "todo")
+      ? "todo"
+      : prefs.some((p) => p.prepMode === "bases")
+        ? "bases"
+        : "ninguna",
     newMealsPercent: Math.round(
       prefs.reduce((s, p) => s + p.newMealsPercent, 0) / prefs.length
     ),
@@ -232,7 +249,9 @@ function buildPrompt(opts: GenerateOptions, rules: HouseholdRules, reuseCount: n
   const slots = resolveSlots(rules.mealsPerWeek, opts.days);
   const slotCount = replace ? 1 : slots.days.length * slots.types.length;
   const fullWeek = !replace && !opts.days?.length;
-  const wantPrep = fullWeek && rules.batchCooking;
+  const wantPrep = fullWeek && rules.prepMode === "bases";
+  const wantAllSunday = fullWeek && rules.prepMode === "todo";
+  const sundayDays = slots.days.filter((d) => d <= 4);
   const ingredientBudget = Math.round(10 + slotCount * 1.1);
 
   const scope = replace
@@ -264,7 +283,13 @@ function buildPrompt(opts: GenerateOptions, rules: HouseholdRules, reuseCount: n
     ? `- Aparatos disponibles: ${rules.equipment.join(", ")}, además de fuego/vitro con sartén y cazo. No uses ningún otro aparato.`
     : "";
 
-  const prepRule = wantPrep
+  const prepRule = wantAllSunday
+    ? `- TODO SE COCINA EL DOMINGO: los platos de lunes a viernes (días ${sundayDays.join(", ")}) se cocinan TODOS el domingo antes de la semana, en una sesión de 2–3 horas, y se guardan en táperes. Elige platos que aguanten bien hechos y recalentados: guisos, legumbres, al horno, cremas, albóndigas, currys, arroces y pastas tipo ensalada, pescado al horno. Evita fritos, huevos a la plancha y ensaladas de hoja ya aliñadas (aliño aparte).
+- Para ahorrar tiempo puedes repetir hasta 2 platos cocinando ración doble (en días no seguidos).
+- En esos platos: "steps" es la receta completa (para cocinarla el domingo), "prepMins"/"cookMins" el tiempo real de cocinarla y "estimatedMins" SOLO lo que se tarda en recalentar o terminar ese día (≤ 10).
+- Devuelve "prepPlan" con "mode": "todo", "totalMins" de la sesión completa, "dishes" con un elemento por cada plato de lunes a viernes { dayOfWeek, mealType, storage: "nevera" | "congelador", reheat: "1 frase de cómo recalentarlo o terminarlo" } (lunes a miércoles en nevera; jueves y viernes en congelador si el plato congela bien) y "steps": la sesión del domingo en orden eficiente (primero lo que va al horno o tarda más, varias cosas en paralelo, al final enfriar, envasar y etiquetar). Cada paso empieza indicando el plato o platos entre corchetes, p.ej. "[Lentejas] Sofríe…".
+- Sábado y domingo se cocina en el momento.`
+    : wantPrep
     ? `- PREPARACIÓN DEL DOMINGO: diseña "prepPlan" para hacer el domingo antes de la semana en 60–100 min. 3–5 bases que aguanten en nevera hasta el jueves (o se congelen): p.ej. legumbre o cereal cocido, proteína al horno/airfryer, verduras asadas, una salsa o aliño, una crema. "steps" en orden y aprovechando tiempos (mientras se hace el horno, cuece el arroz…).
 - Cada base lleva sus "ingredients" con la cantidad TOTAL para todos los platos que la usan.
 - De lunes a jueves, la mayoría de platos nuevos deben salir de esas bases: indica en "usesPrep" el nombre EXACTO de las bases que usa, y escribe los pasos partiendo de la base ya hecha ("Calienta 2 raciones del pollo asado del domingo…"). En esos platos estimatedMins es solo el montaje y sus "ingredients" son SOLO lo que se añade (no repitas lo que ya va en la base).`
@@ -321,7 +346,13 @@ Responde ÚNICAMENTE con JSON válido (sin markdown):
       "estimatedMins": 15,
       "usesPrep": ["nombre exacto de la base"]
     }
-  ]${wantPrep ? `,
+  ]${wantAllSunday ? `,
+  "prepPlan": {
+    "mode": "todo",
+    "totalMins": 150,
+    "dishes": [{ "dayOfWeek": 0, "mealType": "COMIDA", "storage": "nevera", "reheat": "3 min al microondas tapado" }],
+    "steps": ["[Pollo al horno] Precalienta el horno…", "[Lentejas] Mientras, sofríe…"]
+  }` : wantPrep ? `,
   "prepPlan": {
     "totalMins": 90,
     "bases": [{ "name": "Pollo asado desmigado", "howTo": "1 frase", "keepsDays": 4, "ingredients": [{ "name": "muslo de pollo", "quantity": "1", "unit": "kg" }] }],
@@ -331,7 +362,7 @@ Responde ÚNICAMENTE con JSON válido (sin markdown):
 
 Reglas estrictas:
 - Evita alergias y alimentos que no gustan.
-- De lunes a viernes cada plato ≤ ${rules.weekdayMaxMins} min en total (estimatedMins). Sábado y domingo ≤ ${rules.weekendMaxMins} min.
+${wantAllSunday ? `- Sábado y domingo ≤ ${rules.weekendMaxMins} min por plato.` : `- De lunes a viernes cada plato ≤ ${rules.weekdayMaxMins} min en total (estimatedMins). Sábado y domingo ≤ ${rules.weekendMaxMins} min.`}
 ${equipmentRule}
 ${libraryRule}
 ${prepRule}
@@ -340,7 +371,7 @@ ${ingredientRule}
 - Sano sin ser de dieta: verdura en casi todas las comidas, legumbre 2–3 veces por semana, pescado 2 veces, proteína magra, cereal integral cuando encaje. Valen versiones caseras y sanas de comida rápida (hamburguesa casera con ensalada, wraps, bowls, pizza sobre tortilla).
 - Cenas más ligeras que las comidas.
 - Recetas nuevas: 3–6 pasos cortos y accionables, dificultad FACIL o MEDIA (nunca ELABORADA), raciones 2.
-- Variedad: no repitas el mismo plato en la semana.
+- Variedad: no repitas el mismo plato en la semana${wantAllSunday ? " (salvo las raciones dobles permitidas)" : ""}.
 ${slots.types.includes("DESAYUNO") ? "- DESAYUNO: ≤ 10 min o preparado la noche antes.\n" : ""}- Solo usa estos mealType: ${slots.types.join(", ")}.`;
 }
 
@@ -399,19 +430,38 @@ export async function generateWeeklyMeals(
 
   const allowedTypes = new Set(slots.types);
   const allowedDays = new Set(opts.replace ? [opts.replace.dayOfWeek] : slots.days);
-  const prepPlan: PrepPlan | null =
-    parsed.data.prepPlan && !opts.replace && !opts.days?.length && rules.batchCooking
-      ? {
-          totalMins: parsed.data.prepPlan.totalMins,
-          bases: parsed.data.prepPlan.bases.map((b) => ({
-            name: b.name.trim(),
-            howTo: b.howTo?.trim() || null,
-            keepsDays: b.keepsDays ?? null,
-            ingredients: b.ingredients ?? [],
-          })),
-          steps: parsed.data.prepPlan.steps,
-        }
-      : null;
+  const raw = parsed.data.prepPlan;
+  const isFullWeek = !opts.replace && !opts.days?.length;
+  let prepPlan: PrepPlan | null = null;
+  if (raw && isFullWeek && rules.prepMode === "todo") {
+    const dishes: PrepDish[] = (raw.dishes ?? [])
+      .filter((d) => d.dayOfWeek <= 4 && allowedTypes.has(d.mealType))
+      .map((d) => ({
+        dayOfWeek: d.dayOfWeek,
+        mealType: d.mealType,
+        storage: d.storage === "congelador" ? "congelador" : "nevera",
+        reheat: d.reheat?.trim() || null,
+      }));
+    prepPlan = {
+      mode: "todo",
+      totalMins: raw.totalMins,
+      bases: [],
+      dishes,
+      steps: raw.steps,
+    };
+  } else if (raw?.bases?.length && isFullWeek && rules.prepMode === "bases") {
+    prepPlan = {
+      mode: "bases",
+      totalMins: raw.totalMins,
+      bases: raw.bases.map((b) => ({
+        name: b.name.trim(),
+        howTo: b.howTo?.trim() || null,
+        keepsDays: b.keepsDays ?? null,
+        ingredients: b.ingredients ?? [],
+      })),
+      steps: raw.steps,
+    };
+  }
   const baseNames = new Set(
     (prepPlan ?? opts.existingPrep)?.bases.map((b) => b.name.toLowerCase()) ?? []
   );

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import type { PrepMode } from "@/lib/menus/prep-plan";
 
 const ALLERGY_SUGGESTIONS = [
   "lactosa",
@@ -103,6 +104,24 @@ const NEW_RATIO_OPTIONS = [
   { value: 30, label: "Equilibrado", hint: "3 de cada 10 nuevos" },
   { value: 60, label: "Probar cosas", hint: "6 de cada 10 nuevos" },
   { value: 100, label: "Todo nuevo", hint: "Ignora el recetario" },
+];
+
+const PREP_OPTIONS: { value: PrepMode; label: string; hint: string }[] = [
+  {
+    value: "todo",
+    label: "Todo el domingo",
+    hint: "2–3 h el domingo y entre semana solo recalentar el táper",
+  },
+  {
+    value: "bases",
+    label: "Bases el domingo",
+    hint: "1–1,5 h el domingo y entre semana montar platos en 10–15 min",
+  },
+  {
+    value: "ninguna",
+    label: "Cada día",
+    hint: "Recetas rápidas para cocinar en el momento",
+  },
 ];
 
 const MEALS_OPTIONS = [
@@ -220,7 +239,7 @@ export function PreferencesForm({
     extraNotes: string | null;
     weekdayMaxMins: number;
     equipment: string[];
-    batchCooking: boolean;
+    prepMode: PrepMode;
     newMealsPercent: number;
   } | null;
   onSaved?: () => void;
@@ -247,8 +266,8 @@ export function PreferencesForm({
     initial?.equipment ?? []
   );
   const [equipmentCustom, setEquipmentCustom] = useState("");
-  const [batchCooking, setBatchCooking] = useState(
-    initial?.batchCooking ?? true
+  const [prepMode, setPrepMode] = useState<PrepMode>(
+    initial?.prepMode ?? "bases"
   );
   const [newMealsPercent, setNewMealsPercent] = useState(
     initial?.newMealsPercent ?? 30
@@ -274,7 +293,7 @@ export function PreferencesForm({
     setExtraNotes(initial.extraNotes ?? "");
     setWeekdayMaxMins(initial.weekdayMaxMins ?? 25);
     setEquipment(initial.equipment ?? []);
-    setBatchCooking(initial.batchCooking ?? true);
+    setPrepMode(initial.prepMode ?? "bases");
     setNewMealsPercent(initial.newMealsPercent ?? 30);
   }, [initial]);
 
@@ -309,7 +328,7 @@ export function PreferencesForm({
         extraNotes: extraNotes.trim() || null,
         weekdayMaxMins,
         equipment,
-        batchCooking,
+        prepMode,
         newMealsPercent,
       }),
     });
@@ -371,41 +390,35 @@ export function PreferencesForm({
         customPlaceholder="Otro aparato…"
       />
 
-      <button
-        type="button"
-        role="switch"
-        aria-checked={batchCooking}
-        onClick={() => setBatchCooking((v) => !v)}
-        className={cn(
-          "flex w-full items-center justify-between gap-4 rounded-xl border px-4 py-3 text-left transition",
-          batchCooking
-            ? "border-amber-500 bg-amber-50"
-            : "border-stone-200 bg-white hover:border-amber-300"
-        )}
-      >
-        <span>
-          <span className="block text-sm font-medium text-stone-800">
-            Preparar bases el domingo
-          </span>
-          <span className="block text-xs text-stone-500">
-            1–1,5 h el domingo y entre semana solo montar platos en 10–15 min
-          </span>
-        </span>
-        <span
-          className={cn(
-            "relative h-6 w-11 shrink-0 rounded-full transition",
-            batchCooking ? "bg-amber-500" : "bg-stone-300"
-          )}
-          aria-hidden
-        >
-          <span
-            className={cn(
-              "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all",
-              batchCooking ? "left-[1.375rem]" : "left-0.5"
-            )}
-          />
-        </span>
-      </button>
+      <div className="space-y-2.5">
+        <div>
+          <p className="text-sm font-medium text-stone-800">
+            ¿Cuándo cocináis?
+          </p>
+          <p className="text-xs text-stone-500">
+            Con domingo, la app os avisa a las 18:00 si activáis el recordatorio
+          </p>
+        </div>
+        <div className="grid gap-2">
+          {PREP_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setPrepMode(opt.value)}
+              aria-pressed={prepMode === opt.value}
+              className={cn(
+                "rounded-xl border px-4 py-3 text-left transition",
+                prepMode === opt.value
+                  ? "border-amber-500 bg-amber-50"
+                  : "border-stone-200 bg-white hover:border-amber-300"
+              )}
+            >
+              <p className="text-sm font-medium text-stone-900">{opt.label}</p>
+              <p className="text-xs text-stone-500">{opt.hint}</p>
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div className="space-y-2.5">
         <div>
