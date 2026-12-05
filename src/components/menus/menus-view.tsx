@@ -930,7 +930,7 @@ export function MenusView({
             </div>
           ) : (
             <>
-              <div className="sticky top-0 z-30 -mx-4 -mt-[max(0.75rem,env(safe-area-inset-top))] bg-[#eef5f2]/95 px-4 pb-3.5 pt-[calc(env(safe-area-inset-top)+1.1rem)] backdrop-blur-xl md:top-14 md:mt-0 md:pt-3">
+              <div className="sticky top-0 z-30 -mx-4 -mt-[calc(env(safe-area-inset-top)+1.5rem)] bg-[#eef5f2]/95 px-4 pb-3.5 pt-[calc(env(safe-area-inset-top)+2.25rem)] backdrop-blur-xl md:top-14 md:mt-0 md:pt-3">
                 <WeekSwitch
                   isNextWeek={isNextWeek}
                   pending={weekPending}
@@ -1183,7 +1183,7 @@ export function MenusView({
           </div>
 
           {shopping && shopping.length > 0 && (
-            <div className="sticky top-[max(0.5rem,env(safe-area-inset-top))] z-20 h-1.5 overflow-hidden rounded-full bg-stone-200/80 md:top-16">
+            <div className="sticky top-[calc(env(safe-area-inset-top)+1.5rem)] z-20 h-1.5 overflow-hidden rounded-full bg-stone-200/80 md:top-16">
               <div
                 className="h-full rounded-full bg-teal transition-all"
                 style={{

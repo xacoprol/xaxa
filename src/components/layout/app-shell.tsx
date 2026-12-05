@@ -218,7 +218,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-5xl gap-8 px-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] md:py-6 md:pb-8">
+      <div className="mx-auto flex max-w-5xl gap-8 px-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] pt-[calc(env(safe-area-inset-top)+1.5rem)] md:py-6 md:pb-8">
         <aside className="hidden w-48 shrink-0 md:block">
           <nav className="sticky top-[calc(5rem+env(safe-area-inset-top))] space-y-1">
             {nav.map((item) => {
