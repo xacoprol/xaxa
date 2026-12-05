@@ -63,6 +63,13 @@ export async function POST(request: Request) {
         where: { id: meal.id },
         data: { imageUrl },
       });
+      // Si el plato viene del recetario y la receta no tiene foto, se la pasa
+      if (meal.recipeId) {
+        await prisma.recipe.updateMany({
+          where: { id: meal.recipeId, imageUrl: null },
+          data: { imageUrl },
+        });
+      }
       updated.push({ id: meal.id, imageUrl, source });
     } catch (e) {
       const message = e instanceof Error ? e.message : "Error generando foto";

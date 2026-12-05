@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { startOfWeek } from "date-fns";
+import { parseWeekStart } from "@/lib/menus/week";
 import { prisma } from "@/lib/prisma";
 import { requireApiHousehold } from "@/lib/auth";
 import {
@@ -14,10 +14,6 @@ import { Prisma, type Recipe } from "@prisma/client";
 
 /** 14 recetas + plan del domingo pueden tardar bastante en OpenAI. */
 export const maxDuration = 120;
-
-function monday(date = new Date()) {
-  return startOfWeek(date, { weekStartsOn: 1 });
-}
 
 const menuInclude = {
   meals: {
@@ -101,7 +97,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const weekParam = searchParams.get("weekStart");
-  const weekStart = weekParam ? new Date(weekParam) : monday();
+  const weekStart = parseWeekStart(weekParam);
 
   const menu = await prisma.weeklyMenu.findUnique({
     where: {
@@ -130,9 +126,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
 
-  const weekStart = body.data.weekStart
-    ? monday(new Date(body.data.weekStart))
-    : monday();
+  const weekStart = parseWeekStart(body.data.weekStart);
   const days = body.data.days;
   const mealId = body.data.mealId;
 

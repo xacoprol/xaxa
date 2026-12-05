@@ -1,23 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Check,
+  ChefHat,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Heart,
   ImagePlus,
   Loader2,
+  LogOut,
   Receipt,
   RefreshCw,
-  ShoppingCart,
   Sparkles,
   Users,
-  BookHeart,
-  ChefHat,
-  ChevronDown,
-  SlidersHorizontal,
+  UtensilsCrossed,
   X,
 } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { PreferencesForm } from "@/components/menus/preferences-form";
 import { DAY_LABELS, mondayBasedDayIndex } from "@/lib/constants";
@@ -26,6 +28,16 @@ import { estimateLineCost } from "@/lib/menus/aggregate-quantities";
 import type { PrepPlan } from "@/lib/menus/prep-plan";
 
 type Difficulty = "FACIL" | "MEDIA" | "ELABORADA";
+
+type MenusTab = "menu" | "compra" | "recetas" | "ajustes";
+
+function parseTab(raw: string | null): MenusTab {
+  return raw === "compra" || raw === "recetas" || raw === "ajustes"
+    ? raw
+    : "menu";
+}
+
+const DAY_LETTERS = ["L", "M", "X", "J", "V", "S", "D"];
 
 type Meal = {
   id: string;
@@ -242,7 +254,6 @@ export function MenusView({
   const [generating, setGenerating] = useState(false);
   const [imaging, setImaging] = useState(false);
   const [regenDay, setRegenDay] = useState<number | null>(null);
-  const [shoppingOpen, setShoppingOpen] = useState(false);
   const [shopping, setShopping] = useState<ShoppingItem[] | null>(null);
   const [shoppingLoading, setShoppingLoading] = useState(false);
   const shoppingWeekRef = useRef<string | null>(null);
@@ -251,13 +262,14 @@ export function MenusView({
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<DetailItem | null>(null);
   const [savingPrice, setSavingPrice] = useState<string | null>(null);
-  const [tab, setTab] = useState<"semana" | "favoritos">("semana");
+  const searchParams = useSearchParams();
+  const tab = parseTab(searchParams.get("tab"));
+  const [editPrices, setEditPrices] = useState(false);
   const [recipes, setRecipes] = useState<Recipe[] | null>(null);
   const [loadingRecipes, setLoadingRecipes] = useState(false);
   const [confirmGenerate, setConfirmGenerate] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState<Meal | null>(null);
   const [regenMealId, setRegenMealId] = useState<string | null>(null);
-  const [prefsOpen, setPrefsOpen] = useState(false);
   const [photoLoadingId, setPhotoLoadingId] = useState<string | null>(null);
   const [ticketReview, setTicketReview] = useState<TicketReview | null>(null);
   const [ticketLoading, setTicketLoading] = useState(false);
@@ -276,7 +288,6 @@ export function MenusView({
     setChecked(loadChecked(weekStartIso));
     setShopping(null);
     shoppingWeekRef.current = null;
-    setShoppingOpen(false);
   }, [weekStartIso]);
 
   const fillImages = useCallback(
@@ -337,11 +348,6 @@ export function MenusView({
     return { estimatedTotal, pricedCount: priced.length, done };
   }, [shopping, checked]);
 
-  const shoppingComplete =
-    !!shopping &&
-    shopping.length > 0 &&
-    shoppingTotals.done === shopping.length;
-
   const orderedShopping = useMemo(() => {
     if (!shopping) return [];
     return [...shopping].sort((a, b) => {
@@ -351,26 +357,34 @@ export function MenusView({
     });
   }, [shopping, checked]);
 
-  const byDay = useMemo(() => {
-    const map: Record<
-      number,
-      { DESAYUNO?: Meal; COMIDA?: Meal; CENA?: Meal }
-    > = {};
-    for (let d = 0; d < 7; d++) map[d] = {};
-    for (const m of meals) {
-      map[m.dayOfWeek][m.mealType] = m;
-    }
-    return map;
-  }, [meals]);
 
-  // Hoy primero; días pasados al final (se recalcula al montar / cambiar semana)
   const todayDay = mondayBasedDayIndex(new Date());
-  const dayOrder = useMemo(
-    () => Array.from({ length: 7 }, (_, i) => (todayDay + i) % 7),
-    // weekStartIso: al pasar de semana conviene reordenar
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [weekStartIso, todayDay]
-  );
+  const [selectedDay, setSelectedDay] = useState(todayDay);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+
+  // Fechas de la semana (para la tira de días)
+  const dayDates = useMemo(() => {
+    const start = new Date(weekStartIso);
+    return Array.from({ length: 7 }, (_, d) =>
+      new Date(start.getTime() + d * 86_400_000).getUTCDate()
+    );
+  }, [weekStartIso]);
+
+  function onSwipeStart(e: React.TouchEvent) {
+    const t = e.touches[0];
+    touchStart.current = { x: t.clientX, y: t.clientY };
+  }
+
+  function onSwipeEnd(e: React.TouchEvent) {
+    const start = touchStart.current;
+    touchStart.current = null;
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    setSelectedDay((d) => (dx < 0 ? Math.min(6, d + 1) : Math.max(0, d - 1)));
+  }
 
   const showBreakfast = useMemo(
     () =>
@@ -485,7 +499,7 @@ export function MenusView({
     if (selected?.kind === "meal" && selected.id === id) {
       setSelected({ ...selected, isFavorite: data.meal.isFavorite });
     }
-    if (tab === "favoritos") void loadRecipes();
+    if (tab === "recetas") void loadRecipes();
   }
 
   async function loadShopping(opts?: { silent?: boolean }) {
@@ -508,14 +522,21 @@ export function MenusView({
     }
   }
 
-  function openShopping() {
-    setTab("semana");
-    setShoppingOpen(true);
+  // Al entrar en Compra: recarga (en silencio si ya hay lista en caché)
+  useEffect(() => {
+    if (tab !== "compra" || !meals.length) return;
     const hasCache =
       shopping != null && shoppingWeekRef.current === weekStartIso;
     if (!hasCache) setChecked(loadChecked(weekStartIso));
     void loadShopping({ silent: hasCache });
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, weekStartIso]);
+
+  // Al entrar en Recetas: carga el recetario
+  useEffect(() => {
+    if (tab === "recetas") void loadRecipes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   // Precarga en idle para que al abrir suela estar lista
   useEffect(() => {
@@ -769,251 +790,332 @@ export function MenusView({
     if (selected?.kind === "recipe" && selected.id === id) setSelected(null);
   }
 
-  return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-widest text-amber-600">
-            Menús
-          </p>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-stone-900">
-            Semana
-          </h1>
-          <p className="mt-1 text-sm text-stone-500">
-            {meals.length
-              ? `${meals.length} platos · ${meals.filter((m) => m.recipeId).length} del recetario`
-              : "Genera el menú de la semana"}
-            {imaging ? " · generando fotos…" : ""}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant={tab === "semana" ? "amber" : "secondary"}
-            size="sm"
-            onClick={() => {
-              setTab("semana");
-              setShoppingOpen(false);
-            }}
-          >
-            Semana
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setPrefsOpen(true)}
-            aria-label="Preferencias"
-            title="Preferencias"
-            className="px-2.5"
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-          </Button>
-          <Button
-            variant={tab === "favoritos" ? "amber" : "secondary"}
-            size="sm"
-            onClick={() => {
-              setTab("favoritos");
-              setShoppingOpen(false);
-              void loadRecipes();
-            }}
-            aria-label="Favoritos"
-            title="Favoritos"
-            className="px-2.5"
-          >
-            <BookHeart className="h-4 w-4" />
-          </Button>
-          <Button
-            variant={shoppingOpen ? "amber" : "secondary"}
-            size="sm"
-            onClick={openShopping}
-            disabled={!meals.length}
-            aria-label={
-              shoppingComplete ? "Lista compra hecha" : "Lista compra"
-            }
-            title={
-              shoppingComplete ? "Lista de la compra hecha" : "Lista compra"
-            }
-            className="relative px-2.5"
-          >
-            <ShoppingCart className="h-4 w-4" />
-            {shoppingComplete && (
-              <span
-                className="absolute -right-0.5 -top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-teal text-white ring-2 ring-white"
-                aria-hidden
-              >
-                <Check className="h-2.5 w-2.5" strokeWidth={3} />
-              </span>
-            )}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={ticketLoading}
-            onClick={() => ticketInputRef.current?.click()}
-            aria-label="Subir ticket Eroski"
-            title="Subir ticket para precios"
-            className="px-2.5"
-          >
-            <Receipt className="h-4 w-4" />
-          </Button>
-          <input
-            ref={ticketInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => void onTicketFile(e.target.files?.[0] ?? null)}
-          />
-          <Button
-            variant="amber"
-            size="sm"
-            loading={generating}
-            onClick={() => {
-              if (meals.length > 0) {
-                setConfirmGenerate(true);
-              } else {
-                setTab("semana");
-                void generate();
-              }
-            }}
-          >
-            <Sparkles className="h-4 w-4" />
-            Generar menú
-          </Button>
-        </div>
-      </header>
+  function setTab(next: MenusTab) {
+    window.history.pushState(
+      null,
+      "",
+      next === "menu" ? "/menus" : `/menus?tab=${next}`
+    );
+    window.scrollTo({ top: 0 });
+  }
 
+  async function signOut() {
+    try {
+      sessionStorage.removeItem("xaxa-me");
+    } catch {
+      // ignore
+    }
+    await createClient().auth.signOut();
+    window.location.href = "/login";
+  }
+
+  const dayMeals = (
+    [
+      showBreakfast ? { label: "Desayuno", type: "DESAYUNO" as const } : null,
+      { label: "Comida", type: "COMIDA" as const },
+      { label: "Cena", type: "CENA" as const },
+    ].filter(Boolean) as { label: string; type: Meal["mealType"] }[]
+  ).map((slot) => ({
+    ...slot,
+    meal: meals.find(
+      (m) => m.dayOfWeek === selectedDay && m.mealType === slot.type
+    ),
+  }));
+
+  return (
+    <div className="space-y-5">
       {error && (
-        <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p className="rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-700">
           {error}
         </p>
       )}
 
-      {tab === "semana" && (
-        <div className="space-y-4">
-          {prepPlan && <PrepPlanCard plan={prepPlan} meals={meals} />}
-          {dayOrder.map((day, index) => {
-            const label = DAY_LABELS[day];
-            const isToday = todayDay === day;
-            // Días ya pasados quedan al final, un poco atenuados
-            const isPastSection = todayDay > 0 && index >= 7 - todayDay;
-            const desayuno = byDay[day].DESAYUNO;
-            const comida = byDay[day].COMIDA;
-            const cena = byDay[day].CENA;
-
-            return (
-              <section
-                key={label}
-                className={cn("space-y-3", isPastSection && "opacity-55")}
+      {/* ———————————— MENÚ ———————————— */}
+      {tab === "menu" && (
+        <div onTouchStart={onSwipeStart} onTouchEnd={onSwipeEnd}>
+          {meals.length === 0 && !generating ? (
+            <div className="flex min-h-[60dvh] flex-col items-center justify-center gap-5 px-4 text-center">
+              <span className="flex h-16 w-16 items-center justify-center rounded-3xl bg-amber-100 text-amber-700">
+                <UtensilsCrossed className="h-8 w-8" />
+              </span>
+              <div className="space-y-1.5">
+                <h1 className="font-display text-2xl font-semibold text-stone-900">
+                  Aún no hay menú esta semana
+                </h1>
+                <p className="text-sm text-stone-500">
+                  En un minuto tendréis comidas y cenas de toda la semana y la
+                  lista de la compra hecha.
+                </p>
+              </div>
+              <Button
+                variant="amber"
+                className="h-12 w-full max-w-xs text-base"
+                onClick={() => void generate()}
               >
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display flex items-baseline gap-2 text-lg font-semibold leading-tight text-stone-900">
-                    {label}
-                    {isToday && (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-800">
-                        Hoy
-                      </span>
-                    )}
-                  </h2>
-                  <button
-                    type="button"
-                    title="Regenerar día"
-                    disabled={regenDay === day || generating}
-                    onClick={() => generate([day])}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-stone-500 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      className={cn(
-                        "h-3.5 w-3.5",
-                        regenDay === day && "animate-spin"
-                      )}
-                    />
-                    Regenerar
-                  </button>
-                </div>
-                <div
-                  className={cn(
-                    // Móvil: carrusel a sangre por la derecha, peek del siguiente
-                    "-mr-4 flex items-stretch gap-3 overflow-x-auto scroll-smooth pb-1 pr-4",
-                    "snap-x snap-mandatory [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-                    // Desktop: rejilla normal
-                    "sm:mr-0 sm:grid sm:items-stretch sm:gap-3 sm:overflow-visible sm:pb-0 sm:pr-0 sm:snap-none",
-                    showBreakfast ? "sm:grid-cols-3" : "sm:grid-cols-2"
-                  )}
-                >
-                  {(
-                    [
-                      showBreakfast
-                        ? {
-                            key: "desayuno",
-                            label: "Desayuno",
-                            meal: desayuno,
-                          }
-                        : null,
-                      { key: "comida", label: "Comida", meal: comida },
-                      { key: "cena", label: "Cena", meal: cena },
-                    ] as const
-                  )
-                    .filter(
-                      (s): s is NonNullable<typeof s> => s != null
-                    )
-                    .map((slot) => (
-                      <div
-                        key={slot.key}
-                        className="flex w-[78%] max-w-[17.5rem] shrink-0 snap-start self-stretch sm:w-auto sm:max-w-none sm:shrink"
+                <Sparkles className="h-5 w-5" />
+                Crear menú de la semana
+              </Button>
+              <button
+                type="button"
+                onClick={() => setTab("ajustes")}
+                className="text-sm font-medium text-stone-500 underline underline-offset-4"
+              >
+                Antes, ajustar preferencias
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="sticky top-0 z-30 -mx-4 -mt-[max(0.75rem,env(safe-area-inset-top))] bg-[#eef5f2]/90 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-md md:top-14 md:mt-0 md:pt-2">
+                <div className="grid grid-cols-7 gap-1">
+                  {DAY_LETTERS.map((label, d) => {
+                    const active = d === selectedDay;
+                    const isToday = d === todayDay;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => setSelectedDay(d)}
+                        aria-pressed={active}
+                        aria-label={DAY_LABELS[d]}
+                        className={cn(
+                          "flex flex-col items-center rounded-2xl py-1.5 transition",
+                          active
+                            ? "bg-navy text-white shadow-sm"
+                            : isToday
+                              ? "bg-amber-50 text-amber-800 ring-1 ring-amber-300"
+                              : "text-stone-500 active:bg-white/70"
+                        )}
                       >
-                        <MealCard
-                          label={slot.label}
-                          meal={slot.meal}
-                          onOpen={openMeal}
-                          onFavorite={toggleFavorite}
-                          onReplace={(m) => setConfirmReplace(m)}
-                          replaceLoading={
-                            !!slot.meal && regenMealId === slot.meal.id
-                          }
-                          onGeneratePhoto={generatePhoto}
-                          photoLoading={
-                            !!slot.meal && photoLoadingId === slot.meal.id
-                          }
-                          disabled={generating || regenMealId != null}
-                        />
-                      </div>
-                    ))}
+                        <span className="text-[11px] font-medium uppercase">
+                          {label}
+                        </span>
+                        <span className="text-base font-semibold leading-tight">
+                          {dayDates[d]}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-              </section>
-            );
-          })}
+              </div>
+
+              <div className="mt-1 flex items-baseline justify-between gap-3">
+                <h1 className="font-display text-2xl font-semibold text-stone-900">
+                  {selectedDay === todayDay ? "Hoy" : DAY_LABELS[selectedDay]}
+                  <span className="ml-2 text-base font-normal text-stone-400">
+                    {selectedDay === todayDay
+                      ? DAY_LABELS[selectedDay].toLowerCase()
+                      : dayDates[selectedDay]}
+                  </span>
+                </h1>
+                {imaging && (
+                  <span className="text-xs text-stone-400">Cargando fotos…</span>
+                )}
+              </div>
+
+              {generating ? (
+                <div className="mt-6 flex flex-col items-center gap-3 rounded-3xl bg-white/80 px-6 py-12 text-center shadow-soft">
+                  <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
+                  <p className="font-medium text-stone-900">
+                    Preparando vuestro menú…
+                  </p>
+                  <p className="text-sm text-stone-500">
+                    Suele tardar un minuto. No cierres la app.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                  {dayMeals.map((slot) => (
+                    <DayMealRow
+                      key={slot.type}
+                      label={slot.label}
+                      meal={slot.meal}
+                      loading={!!slot.meal && regenMealId === slot.meal.id}
+                      onOpen={openMeal}
+                      onFavorite={toggleFavorite}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {prepPlan && !generating && (
+                <div className="mt-4">
+                  <PrepPlanCard
+                    plan={prepPlan}
+                    meals={meals}
+                    highlight={selectedDay === 6}
+                  />
+                </div>
+              )}
+
+              {!generating && (
+                <div className="mt-8 flex flex-col gap-2 sm:flex-row">
+                  <Button
+                    variant="secondary"
+                    className="h-11 flex-1"
+                    loading={regenDay === selectedDay}
+                    disabled={regenMealId != null}
+                    onClick={() => void generate([selectedDay])}
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    Cambiar los platos de este día
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    className="h-11 flex-1"
+                    disabled={regenDay != null || regenMealId != null}
+                    onClick={() => setConfirmGenerate(true)}
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    Menú nuevo para toda la semana
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 
-      {tab === "favoritos" && (
-        <div>
-          {loadingRecipes && (
-            <p className="text-sm text-stone-400">Cargando favoritos…</p>
+      {/* ———————————— COMPRA ———————————— */}
+      {tab === "compra" && (
+        <div className="space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h1 className="font-display text-2xl font-semibold text-stone-900">
+                Lista de la compra
+              </h1>
+              <p className="text-sm text-stone-500">
+                {shopping && shopping.length > 0
+                  ? `${shoppingTotals.done} de ${shopping.length} en el carro`
+                  : "Para todo el menú de la semana"}
+              </p>
+            </div>
+            {shopping && shopping.length > 0 && (
+              <div className="flex shrink-0 gap-1">
+                <button
+                  type="button"
+                  onClick={() => ticketInputRef.current?.click()}
+                  disabled={ticketLoading}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-stone-600 shadow-soft disabled:opacity-50"
+                  aria-label="Subir ticket para precios"
+                  title="Subir ticket para precios"
+                >
+                  {ticketLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Receipt className="h-4 w-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditPrices((v) => !v)}
+                  aria-pressed={editPrices}
+                  className={cn(
+                    "flex h-10 items-center rounded-xl px-3 text-xs font-medium shadow-soft",
+                    editPrices ? "bg-navy text-white" : "bg-white text-stone-600"
+                  )}
+                >
+                  €
+                </button>
+              </div>
+            )}
+          </div>
+
+          {shopping && shopping.length > 0 && (
+            <div className="sticky top-[max(0.5rem,env(safe-area-inset-top))] z-20 h-1.5 overflow-hidden rounded-full bg-stone-200/80 md:top-16">
+              <div
+                className="h-full rounded-full bg-teal transition-all"
+                style={{
+                  width: `${(shoppingTotals.done / shopping.length) * 100}%`,
+                }}
+              />
+            </div>
           )}
-          {!loadingRecipes && recipes && recipes.length === 0 && (
-            <p className="rounded-2xl border border-dashed border-stone-200 bg-white/60 px-4 py-10 text-center text-sm text-stone-500">
-              Aún no hay favoritos. Marca el corazón en un plato para guardarlo
-              aquí.
+
+          {!meals.length ? (
+            <EmptyHint
+              text="Cuando tengáis menú, aquí aparecerá todo lo que hay que comprar."
+              action="Ir al menú"
+              onAction={() => setTab("menu")}
+            />
+          ) : shoppingLoading && !shopping ? (
+            <ShoppingListSkeleton />
+          ) : shopping ? (
+            <>
+              <ShoppingPanel
+                shopping={shopping}
+                orderedShopping={orderedShopping}
+                shoppingTotals={shoppingTotals}
+                checked={checked}
+                savingPrice={savingPrice}
+                editPrices={editPrices}
+                onToggle={toggleChecked}
+                onSavePrice={savePrice}
+                setShopping={setShopping}
+              />
+              {shoppingTotals.done > 0 && (
+                <button
+                  type="button"
+                  onClick={resetChecked}
+                  className="mx-auto block text-sm text-stone-500 underline underline-offset-4"
+                >
+                  Desmarcar todo
+                </button>
+              )}
+            </>
+          ) : (
+            <EmptyHint
+              text="No se pudo cargar la lista."
+              action="Reintentar"
+              onAction={() => void loadShopping()}
+            />
+          )}
+        </div>
+      )}
+
+      {/* ———————————— RECETAS ———————————— */}
+      {tab === "recetas" && (
+        <div className="space-y-4">
+          <div>
+            <h1 className="font-display text-2xl font-semibold text-stone-900">
+              Vuestro recetario
+            </h1>
+            <p className="text-sm text-stone-500">
+              Los platos con <Heart className="inline h-3.5 w-3.5 fill-amber-500 text-amber-500" /> se
+              repiten en los próximos menús.
             </p>
+          </div>
+          {loadingRecipes && !recipes && (
+            <p className="text-sm text-stone-400">Cargando recetas…</p>
           )}
-          <div className="grid gap-3 sm:grid-cols-2">
+          {recipes && recipes.length === 0 && (
+            <EmptyHint
+              text="Aún no hay recetas. Toca el corazón en los platos que os gusten y aparecerán aquí."
+              action="Ir al menú"
+              onAction={() => setTab("menu")}
+            />
+          )}
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
             {(recipes ?? []).map((recipe) => (
               <button
                 key={recipe.id}
                 type="button"
                 onClick={() => setSelected({ kind: "recipe", ...recipe })}
-                className="overflow-hidden rounded-2xl border border-stone-200/80 bg-white text-left shadow-soft transition hover:border-amber-200"
+                className="overflow-hidden rounded-2xl bg-white text-left shadow-soft active:scale-[0.98]"
               >
                 <MealPhoto
                   src={recipe.imageUrl}
                   alt={recipe.name}
-                  className="aspect-[4/3] w-full"
+                  className="aspect-square w-full"
                 />
-                <div className="p-3">
-                  <p className="font-medium text-stone-900">{recipe.name}</p>
-                  <p className="mt-0.5 line-clamp-2 text-xs text-stone-500">
-                    {recipe.description ||
-                      DIFFICULTY_LABEL[recipe.difficulty]}
+                <div className="p-2.5">
+                  <p className="line-clamp-2 text-sm font-medium leading-snug text-stone-900">
+                    {recipe.name}
                   </p>
+                  {recipe.estimatedMins != null && (
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      {recipe.estimatedMins} min
+                    </p>
+                  )}
                 </div>
               </button>
             ))}
@@ -1021,120 +1123,51 @@ export function MenusView({
         </div>
       )}
 
-      {shoppingOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-stone-900/45 sm:items-center sm:p-4"
-          onClick={() => setShoppingOpen(false)}
-        >
-          <div
-            className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:rounded-3xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-stone-100 px-5 py-4">
-              <div>
-                <h2 className="font-display text-xl font-semibold text-stone-900">
-                  Lista de la compra
-                </h2>
-                <p className="text-sm text-stone-500">
-                  {shoppingLoading && !shopping
-                    ? "Cargando productos…"
-                    : "Toca para marcar · ticket Eroski para precios"}
-                </p>
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => ticketInputRef.current?.click()}
-                  disabled={ticketLoading}
-                  className="rounded-full p-2 text-amber-800 hover:bg-amber-50 disabled:opacity-50"
-                  aria-label="Subir ticket"
-                  title="Subir ticket"
-                >
-                  <Receipt className="h-4 w-4" />
-                </button>
-                {shoppingTotals.done > 0 && (
-                  <button
-                    type="button"
-                    onClick={resetChecked}
-                    className="rounded-full px-2 py-1 text-xs text-stone-500 hover:bg-stone-100"
-                  >
-                    Reiniciar
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShoppingOpen(false)}
-                  className="rounded-full p-2 text-stone-500 hover:bg-stone-100"
-                  aria-label="Cerrar"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-            <div className="overflow-y-auto px-5 py-4">
-              {shoppingLoading && !shopping ? (
-                <ShoppingListSkeleton />
-              ) : shopping ? (
-                <ShoppingPanel
-                  shopping={shopping}
-                  orderedShopping={orderedShopping}
-                  shoppingTotals={shoppingTotals}
-                  checked={checked}
-                  savingPrice={savingPrice}
-                  onToggle={toggleChecked}
-                  onSavePrice={savePrice}
-                  setShopping={setShopping}
-                />
-              ) : (
-                <p className="text-sm text-stone-500">
-                  No se pudo cargar la lista. Cierra y vuelve a abrir.
-                </p>
-              )}
-            </div>
+      {/* ———————————— AJUSTES ———————————— */}
+      {tab === "ajustes" && (
+        <div className="space-y-6">
+          <div>
+            <h1 className="font-display text-2xl font-semibold text-stone-900">
+              Ajustes
+            </h1>
+            <p className="text-sm text-stone-500">
+              Cómo queréis que sean los menús · se combina con el resto del hogar
+            </p>
+          </div>
+          <div className="rounded-3xl bg-white p-4 shadow-soft sm:p-6">
+            <PreferencesForm initial={preferenceInitial} />
+          </div>
+          <div className="divide-y divide-stone-100 overflow-hidden rounded-3xl bg-white shadow-soft">
+            <a
+              href="/configuracion"
+              className="flex items-center justify-between px-4 py-4 text-sm font-medium text-stone-800"
+            >
+              Hogar e invitaciones
+              <ChevronRight className="h-4 w-4 text-stone-400" />
+            </a>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="flex w-full items-center justify-between px-4 py-4 text-left text-sm font-medium text-red-600"
+            >
+              Cerrar sesión
+              <LogOut className="h-4 w-4" />
+            </button>
           </div>
         </div>
       )}
 
-      {prefsOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-stone-900/45 sm:items-center sm:p-4"
-          onClick={() => setPrefsOpen(false)}
-        >
-          <div
-            className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:rounded-3xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-stone-100 px-5 py-4">
-              <div>
-                <h2 className="font-display text-xl font-semibold text-stone-900">
-                  Mis preferencias
-                </h2>
-                <p className="text-sm text-stone-500">
-                  Guía a la IA · se combina con el resto del hogar
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPrefsOpen(false)}
-                className="rounded-full p-2 text-stone-500 hover:bg-stone-100"
-                aria-label="Cerrar"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="overflow-y-auto px-5 py-5">
-              <PreferencesForm
-                initial={preferenceInitial}
-                onSaved={() => setPrefsOpen(false)}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      <input
+        ref={ticketInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void onTicketFile(e.target.files?.[0] ?? null)}
+      />
 
       {ticketReview && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-stone-900/45 sm:items-center sm:p-4"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-stone-900/45 sm:items-center sm:p-4"
           onClick={() => !ticketSaving && setTicketReview(null)}
         >
           <div
@@ -1370,7 +1403,7 @@ export function MenusView({
 
       {confirmGenerate && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-stone-900/45 p-4 sm:items-center"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-stone-900/45 p-4 sm:items-center"
           onClick={() => setConfirmGenerate(false)}
         >
           <div
@@ -1396,7 +1429,7 @@ export function MenusView({
                 loading={generating}
                 onClick={() => {
                   setConfirmGenerate(false);
-                  setTab("semana");
+                  setTab("menu");
                   void generate();
                 }}
               >
@@ -1410,7 +1443,7 @@ export function MenusView({
 
       {confirmReplace && (
         <div
-          className="fixed inset-0 z-[60] flex items-end justify-center bg-stone-900/45 p-4 sm:items-center"
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-stone-900/45 p-4 sm:items-center"
           onClick={() => !regenMealId && setConfirmReplace(null)}
         >
           <div
@@ -1510,8 +1543,20 @@ const MEAL_TYPE_SHORT: Record<Meal["mealType"], string> = {
   CENA: "cena",
 };
 
-function PrepPlanCard({ plan, meals }: { plan: PrepPlan; meals: Meal[] }) {
-  const [open, setOpen] = useState(false);
+function PrepPlanCard({
+  plan,
+  meals,
+  highlight,
+}: {
+  plan: PrepPlan;
+  meals: Meal[];
+  /** Domingo: se muestra abierta y destacada */
+  highlight?: boolean;
+}) {
+  const [open, setOpen] = useState(!!highlight);
+  useEffect(() => {
+    if (highlight) setOpen(true);
+  }, [highlight]);
 
   // Para qué platos sirve cada base (se calcula con los platos actuales)
   const usage = useMemo(() => {
@@ -1542,7 +1587,10 @@ function PrepPlanCard({ plan, meals }: { plan: PrepPlan; meals: Meal[] }) {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block font-display text-base font-semibold text-stone-900">
-            Preparación del domingo · {plan.totalMins} min
+            {highlight ? "Hoy toca preparar" : "Preparar el domingo"}
+            <span className="ml-1.5 font-sans text-sm font-normal text-stone-500">
+              {plan.totalMins} min
+            </span>
           </span>
           <span className="block truncate text-xs text-stone-600">
             {plan.bases.map((b) => b.name).join(" · ")}
@@ -1612,143 +1660,112 @@ function PrepPlanCard({ plan, meals }: { plan: PrepPlan; meals: Meal[] }) {
   );
 }
 
-function MealCard({
+function DayMealRow({
   label,
   meal,
+  loading,
   onOpen,
   onFavorite,
-  onReplace,
-  replaceLoading,
-  onGeneratePhoto,
-  photoLoading,
-  disabled,
 }: {
   label: string;
   meal?: Meal;
+  loading?: boolean;
   onOpen: (m: Meal) => void;
   onFavorite: (id: string) => void;
-  onReplace: (m: Meal) => void;
-  replaceLoading?: boolean;
-  onGeneratePhoto: (id: string) => void;
-  photoLoading?: boolean;
-  disabled?: boolean;
 }) {
   if (!meal) {
     return (
-      <div className="flex h-full min-h-full w-full flex-col overflow-hidden rounded-2xl border border-dashed border-stone-200 bg-stone-50/80">
-        <div className="aspect-[4/3] shrink-0 bg-stone-100" />
-        <div className="flex flex-1 flex-col justify-between gap-2 p-3">
-          <div>
-            <p className="text-[10px] uppercase leading-none tracking-wide text-stone-400">
-              {label}
-            </p>
-            <p className="mt-1 h-10 text-sm leading-snug text-stone-300">
-              Sin plato
-            </p>
-          </div>
-          <p className="h-4 text-xs text-transparent">·</p>
+      <div className="flex items-center gap-3 rounded-3xl border border-dashed border-stone-200 bg-white/50 p-3">
+        <div className="h-24 w-24 shrink-0 rounded-2xl bg-stone-100" />
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-stone-400">
+            {label}
+          </p>
+          <p className="text-sm text-stone-400">Sin plato</p>
         </div>
       </div>
     );
   }
 
-  const mins = meal.estimatedMins;
-  const difficulty = meal.difficulty ?? "MEDIA";
-  const missingPhoto = !meal.imageUrl;
-
   return (
-    <div className="group flex h-full min-h-full w-full flex-col overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-soft">
-      <div className="relative shrink-0">
-        <button
-          type="button"
-          onClick={() => onOpen(meal)}
-          className="block w-full text-left"
-        >
-          <MealPhoto
-            src={meal.imageUrl}
-            alt={meal.name}
-            className="aspect-[4/3] w-full"
-            onGenerate={
-              missingPhoto ? () => onGeneratePhoto(meal.id) : undefined
-            }
-            generating={photoLoading}
-          />
-        </button>
-      </div>
-      <div className="flex flex-1 items-stretch gap-2 p-3">
-        <button
-          type="button"
-          onClick={() => onOpen(meal)}
-          className="flex min-w-0 flex-1 flex-col text-left"
-        >
-          <p className="flex items-center gap-1.5 text-[10px] uppercase leading-none tracking-wide text-amber-700/70">
+    <div
+      className={cn(
+        "relative flex items-stretch gap-3 rounded-3xl bg-white p-3 shadow-soft transition active:scale-[0.99]",
+        loading && "opacity-60"
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => onOpen(meal)}
+        className="flex min-w-0 flex-1 items-stretch gap-3 text-left"
+      >
+        <MealPhoto
+          src={meal.imageUrl}
+          alt={meal.name}
+          className="h-24 w-24 shrink-0 rounded-2xl"
+        />
+        <span className="flex min-w-0 flex-1 flex-col py-0.5 pr-8">
+          <span className="text-xs font-medium uppercase tracking-wide text-amber-700/80">
             {label}
+          </span>
+          <span className="mt-0.5 line-clamp-2 text-[17px] font-semibold leading-snug text-stone-900">
+            {meal.name}
+          </span>
+          <span className="mt-auto flex flex-wrap items-center gap-1.5 pt-1.5 text-xs text-stone-500">
+            {meal.estimatedMins != null && (
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5" />
+                {meal.estimatedMins} min
+              </span>
+            )}
             {meal.recipeId && (
-              <span className="rounded bg-amber-100 px-1 py-0.5 normal-case tracking-normal text-amber-800">
+              <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-amber-800">
                 Recetario
               </span>
             )}
             {(meal.usesPrep?.length ?? 0) > 0 && (
-              <span className="rounded bg-teal-50 px-1 py-0.5 normal-case tracking-normal text-teal-800">
-                Domingo
+              <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-teal-800">
+                Del domingo
               </span>
             )}
-          </p>
-          <p className="mt-1 line-clamp-2 h-10 font-medium leading-snug text-stone-900">
-            {meal.name}
-          </p>
-          <p className="mt-auto flex flex-wrap gap-x-2 gap-y-0.5 pt-1 text-xs leading-none text-stone-500">
-            <span>{DIFFICULTY_LABEL[difficulty]}</span>
-            {mins != null && <span>· {mins} min</span>}
-            {meal.servings != null && <span>· {meal.servings} raciones</span>}
-          </p>
-        </button>
-        <div className="flex w-8 shrink-0 flex-col items-center justify-start gap-1">
-          {missingPhoto ? (
-            <button
-              type="button"
-              onClick={() => onGeneratePhoto(meal.id)}
-              disabled={photoLoading || disabled}
-              className="rounded-lg p-1.5 text-amber-700 hover:bg-amber-50 disabled:opacity-50"
-              aria-label="Generar foto"
-              title="Generar foto"
-            >
-              <ImagePlus
-                className={cn("h-4 w-4", photoLoading && "animate-pulse")}
-              />
-            </button>
-          ) : (
-            <span className="h-8 w-8" aria-hidden />
+          </span>
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={() => onFavorite(meal.id)}
+        className="absolute right-2 top-2 rounded-full p-2 active:bg-amber-50"
+        aria-label={meal.isFavorite ? "Quitar de favoritos" : "Guardar en el recetario"}
+      >
+        <Heart
+          className={cn(
+            "h-5 w-5",
+            meal.isFavorite ? "fill-amber-500 text-amber-500" : "text-stone-300"
           )}
-          <button
-            type="button"
-            onClick={() => onReplace(meal)}
-            disabled={disabled || replaceLoading}
-            className="rounded-lg p-1.5 text-stone-400 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50"
-            aria-label="Cambiar plato"
-            title="Cambiar plato"
-          >
-            <RefreshCw
-              className={cn("h-4 w-4", replaceLoading && "animate-spin")}
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => onFavorite(meal.id)}
-            className="rounded-lg p-1.5 hover:bg-amber-50"
-            aria-label="Favorito"
-          >
-            <Heart
-              className={cn(
-                "h-4 w-4",
-                meal.isFavorite
-                  ? "fill-amber-500 text-amber-500"
-                  : "text-stone-300"
-              )}
-            />
-          </button>
-        </div>
-      </div>
+        />
+      </button>
+      {loading && (
+        <Loader2 className="absolute bottom-3 right-3 h-4 w-4 animate-spin text-amber-600" />
+      )}
+    </div>
+  );
+}
+
+function EmptyHint({
+  text,
+  action,
+  onAction,
+}: {
+  text: string;
+  action: string;
+  onAction: () => void;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-4 rounded-3xl border border-dashed border-stone-200 bg-white/60 px-6 py-10 text-center">
+      <p className="text-sm text-stone-500">{text}</p>
+      <Button variant="secondary" onClick={onAction}>
+        {action}
+      </Button>
     </div>
   );
 }
@@ -1778,7 +1795,7 @@ function RecipeSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-stone-900/45 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-stone-900/45 sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
@@ -1984,11 +2001,14 @@ function ShoppingPanel({
   shoppingTotals,
   checked,
   savingPrice,
+  editPrices,
   onToggle,
   onSavePrice,
   setShopping,
 }: {
   shopping: ShoppingItem[];
+  /** Muestra los campos para editar precios (por defecto, lista limpia) */
+  editPrices: boolean;
   orderedShopping: ShoppingItem[];
   shoppingTotals: { estimatedTotal: number; pricedCount: number; done: number };
   checked: Set<string>;
@@ -2009,24 +2029,6 @@ function ShoppingPanel({
 
   return (
     <div className="space-y-4 pb-[env(safe-area-inset-bottom)]">
-      <div className="flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2 text-sm">
-        <span className="font-medium text-stone-800">
-          {shoppingTotals.done}/{shopping.length} en el carro
-        </span>
-        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-stone-200">
-          <div
-            className="h-full rounded-full bg-teal transition-all"
-            style={{
-              width: `${
-                shopping.length
-                  ? (shoppingTotals.done / shopping.length) * 100
-                  : 0
-              }%`,
-            }}
-          />
-        </div>
-      </div>
-
       <ul className="space-y-2">
         {orderedShopping.map((item) => {
           const done = checked.has(item.name);
@@ -2035,7 +2037,7 @@ function ShoppingPanel({
             <li
               key={item.name}
               className={cn(
-                "flex items-center gap-3 rounded-xl border border-stone-100 bg-stone-50/80 px-3 py-3 text-sm text-stone-700",
+                "flex items-center gap-3 rounded-2xl bg-white px-3 py-2.5 text-sm text-stone-700 shadow-soft",
                 done && "opacity-55"
               )}
             >
@@ -2060,7 +2062,7 @@ function ShoppingPanel({
               >
                 <p
                   className={cn(
-                    "font-medium text-stone-900",
+                    "text-[15px] font-medium text-stone-900",
                     done && "line-through decoration-stone-400"
                   )}
                 >
@@ -2087,6 +2089,16 @@ function ShoppingPanel({
                 </p>
               </button>
 
+              {!editPrices && item.lineEstimate != null && (
+                <p className="shrink-0 text-xs text-stone-400">
+                  {item.lineEstimate.toLocaleString("es-ES", {
+                    style: "currency",
+                    currency: "EUR",
+                  })}
+                </p>
+              )}
+
+              {editPrices && (
               <div className="flex shrink-0 flex-col items-end gap-0.5">
                 <p className="text-sm font-semibold text-stone-800">
                   {item.lineEstimate != null
@@ -2197,6 +2209,7 @@ function ShoppingPanel({
                   </select>
                 </div>
               </div>
+              )}
             </li>
           );
         })}

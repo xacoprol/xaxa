@@ -139,7 +139,7 @@ export default function ResetPasswordPage() {
     }
 
     clearRecoveryFlag();
-    router.push("/dashboard");
+    router.push("/menus");
     router.refresh();
   }
 

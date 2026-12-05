@@ -2,12 +2,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
 import { BrandLogo } from "@/components/brand/logo";
+import { HOME_PATH } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const user = await getSessionUser();
-  if (user) redirect("/dashboard");
+  if (user) redirect(HOME_PATH);
 
   return (
     <div className="relative flex min-h-dvh flex-col overflow-hidden">
@@ -21,7 +22,7 @@ export default async function HomePage() {
       <main className="relative z-10 mx-auto flex w-full max-w-lg flex-1 flex-col justify-center px-6 py-16 pt-[max(4rem,env(safe-area-inset-top))] pb-[max(4rem,env(safe-area-inset-bottom))]">
         <BrandLogo href={null} size="xl" />
         <p className="mt-6 max-w-sm text-lg text-stone-600 text-balance">
-          El hogar, en orden. Gastos, menús e hipoteca para tu familia.
+          Menús fáciles y sanos, y la lista de la compra hecha.
         </p>
         <div className="mt-10 flex flex-col gap-3 sm:flex-row">
           <Link

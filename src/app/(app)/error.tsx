@@ -17,7 +17,7 @@ export default function AppError({
 
   return (
     <div className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center px-4 text-center">
-      <BrandLogo href="/dashboard" size="md" />
+      <BrandLogo href="/menus" size="md" />
       <h1 className="font-display mt-6 text-2xl font-semibold text-navy">
         Algo ha fallado
       </h1>

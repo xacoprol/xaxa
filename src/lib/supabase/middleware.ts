@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { HIDDEN_SECTIONS, HOME_PATH } from "@/lib/constants";
 
 export async function updateSession(request: NextRequest) {
   const path = request.nextUrl.pathname;
@@ -25,6 +26,14 @@ export async function updateSession(request: NextRequest) {
     if (isRecovery) {
       url.searchParams.set("next", "/reset-password");
     }
+    return NextResponse.redirect(url);
+  }
+
+  // Secciones ocultas de momento → Menús
+  if (HIDDEN_SECTIONS.some((s) => path === s || path.startsWith(`${s}/`))) {
+    const url = request.nextUrl.clone();
+    url.pathname = HOME_PATH;
+    url.search = "";
     return NextResponse.redirect(url);
   }
 
@@ -113,7 +122,7 @@ export async function updateSession(request: NextRequest) {
         const redirectUrl = request.nextUrl.clone();
         redirectUrl.pathname = mustSetPassword
           ? "/reset-password"
-          : "/dashboard";
+          : HOME_PATH;
         return NextResponse.redirect(redirectUrl);
       }
     }

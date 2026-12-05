@@ -1,3 +1,9 @@
+/** Pantalla de inicio de la app (de momento solo Menús). */
+export const HOME_PATH = "/menus";
+
+/** Secciones ocultas por ahora: redirigen a HOME_PATH (el código sigue ahí). */
+export const HIDDEN_SECTIONS = ["/dashboard", "/gastos", "/hipoteca"];
+
 export const MODULE_ACCENTS = {
   expenses: {
     name: "Gastos",

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { startOfWeek } from "date-fns";
+import { parseWeekStart } from "@/lib/menus/week";
 import { prisma } from "@/lib/prisma";
 import { requireApiHousehold } from "@/lib/auth";
 import { buildShoppingList } from "@/lib/menus/openai";
@@ -23,9 +23,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const weekParam = searchParams.get("weekStart");
-  const weekStart = weekParam
-    ? new Date(weekParam)
-    : startOfWeek(new Date(), { weekStartsOn: 1 });
+  const weekStart = parseWeekStart(weekParam);
 
   const menu = await prisma.weeklyMenu.findUnique({
     where: {

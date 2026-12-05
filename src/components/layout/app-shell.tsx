@@ -1,47 +1,30 @@
 "use client";
 
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  Home,
-  Wallet,
-  UtensilsCrossed,
-  Landmark,
+  BookHeart,
   LogOut,
   Settings,
+  ShoppingCart,
+  UtensilsCrossed,
 } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
 import { BrandLogo } from "@/components/brand/logo";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
-import { MODULE_ACCENTS } from "@/lib/constants";
 
+/**
+ * De momento la app se centra en Menús: cada pestaña es una vista de /menus
+ * (?tab=…). Gastos e Hipoteca siguen en el código pero ocultos.
+ */
 const nav = [
-  { href: "/dashboard", label: "Inicio", icon: Home, accent: null },
-  {
-    href: "/gastos",
-    label: "Gastos",
-    icon: Wallet,
-    accent: MODULE_ACCENTS.expenses,
-  },
-  {
-    href: "/menus",
-    label: "Menús",
-    icon: UtensilsCrossed,
-    accent: MODULE_ACCENTS.menus,
-  },
-  {
-    href: "/hipoteca",
-    label: "Hipoteca",
-    icon: Landmark,
-    accent: MODULE_ACCENTS.mortgage,
-  },
-  {
-    href: "/configuracion",
-    label: "Ajustes",
-    icon: Settings,
-    accent: null,
-  },
+  { href: "/menus", tab: "menu", label: "Menú", icon: UtensilsCrossed },
+  { href: "/menus?tab=compra", tab: "compra", label: "Compra", icon: ShoppingCart },
+  { href: "/menus?tab=recetas", tab: "recetas", label: "Recetas", icon: BookHeart },
+  { href: "/menus?tab=ajustes", tab: "ajustes", label: "Ajustes", icon: Settings },
 ] as const;
+
+export type MenusTab = (typeof nav)[number]["tab"];
 
 const ME_KEY = "xaxa-me";
 
@@ -67,23 +50,24 @@ function writeMeCache(info: MeInfo) {
   }
 }
 
-function isActivePath(pathname: string, href: string) {
-  return (
-    pathname === href ||
-    (href !== "/dashboard" && pathname.startsWith(href))
-  );
+function activeTab(pathname: string, tabParam: string | null): string | null {
+  if (pathname === "/configuracion") return "ajustes";
+  if (pathname !== "/menus") return null;
+  return nav.some((n) => n.tab === tabParam) ? tabParam : "menu";
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const [me, setMe] = useState<MeInfo | null>(null);
   const [isPending, startTransition] = useTransition();
-  const [displayPath, setDisplayPath] = useState(pathname);
+  const currentTab = activeTab(pathname, searchParams.get("tab"));
+  const [displayTab, setDisplayTab] = useState(currentTab);
 
   useEffect(() => {
-    setDisplayPath(pathname);
-  }, [pathname]);
+    setDisplayTab(currentTab);
+  }, [currentTab]);
 
   useEffect(() => {
     const cached = readMeCache();
@@ -110,9 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Precarga TODAS las secciones al entrar (y al volver a la app)
   useEffect(() => {
     function warm() {
-      for (const item of nav) {
-        router.prefetch(item.href);
-      }
+      router.prefetch("/menus");
     }
     warm();
     const onFocus = () => warm();
@@ -125,13 +107,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [router]);
 
-  function go(href: string) {
-    if (isActivePath(pathname, href) && !isPending) {
+  function go(item: (typeof nav)[number]) {
+    if (displayTab === item.tab && !isPending) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
-    setDisplayPath(href); // pestaña activa al instante
+    setDisplayTab(item.tab); // pestaña activa al instante
+    if (pathname === "/menus") {
+      // Misma página: cambio instantáneo sin ir al servidor
+      window.history.pushState(null, "", item.href);
+      window.scrollTo({ top: 0 });
+      return;
+    }
     startTransition(() => {
-      router.push(href);
+      router.push(item.href);
     });
   }
 
@@ -149,14 +138,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const householdName = me?.householdName ?? "";
   const userName = me?.userName ?? "";
-  const activePath = displayPath;
 
   return (
     <div className="min-h-dvh bg-[radial-gradient(ellipse_at_top,_#eef7f4_0%,_#f4f7f6_45%,_#e2ebe8_100%)]">
-      <header className="sticky top-0 z-40 border-b border-stone-200/80 bg-white/80 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+      <header className="sticky top-0 z-40 hidden border-b border-stone-200/80 bg-white/80 pt-[env(safe-area-inset-top)] backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
           <div className="flex items-center gap-2.5">
-            <BrandLogo href="/dashboard" size="sm" />
+            <BrandLogo href="/menus" size="sm" />
             {householdName ? (
               <span className="hidden text-xs font-medium uppercase tracking-widest text-stone-400 sm:inline">
                 {householdName}
@@ -181,18 +169,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-5xl gap-8 px-4 py-6 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-8">
+      <div className="mx-auto flex max-w-5xl gap-8 px-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] md:py-6 md:pb-8">
         <aside className="hidden w-48 shrink-0 md:block">
           <nav className="sticky top-[calc(5rem+env(safe-area-inset-top))] space-y-1">
             {nav.map((item) => {
-              const active = isActivePath(activePath, item.href);
+              const active = displayTab === item.tab;
               const Icon = item.icon;
               return (
                 <button
-                  key={item.href}
+                  key={item.tab}
                   type="button"
-                  onClick={() => go(item.href)}
-                  onPointerEnter={() => router.prefetch(item.href)}
+                  onClick={() => go(item)}
                   className={cn(
                     "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition-colors",
                     active
@@ -202,12 +189,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 >
                   <Icon className="h-4 w-4" />
                   {item.label}
-                  {active && item.accent && (
-                    <span
-                      className="ml-auto h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: item.accent.hex }}
-                    />
-                  )}
                 </button>
               );
             })}
@@ -253,15 +234,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
           >
             {nav.map((item) => {
-              const active = isActivePath(activePath, item.href);
+              const active = displayTab === item.tab;
               const Icon = item.icon;
               return (
-                <li key={item.href} className="min-w-0 flex-1">
+                <li key={item.tab} className="min-w-0 flex-1">
                   <button
                     type="button"
-                    onClick={() => go(item.href)}
-                    onPointerEnter={() => router.prefetch(item.href)}
-                    onTouchStart={() => router.prefetch(item.href)}
+                    onClick={() => go(item)}
                     className={cn(
                       "flex w-full flex-col items-center gap-0.5 rounded-full px-1 py-2 text-[10px] font-medium transition-all duration-200",
                       active

@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "X — Gestión del hogar",
     short_name: "X",
     description: "Gastos, menús e hipoteca para tu familia",
-    start_url: "/dashboard",
+    start_url: "/menus",
     scope: "/",
     display: "standalone",
     display_override: ["standalone", "browser"],

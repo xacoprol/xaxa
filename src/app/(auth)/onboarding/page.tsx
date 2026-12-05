@@ -36,7 +36,7 @@ export default function OnboardingPage() {
       return;
     }
 
-    router.push("/dashboard");
+    router.push("/menus");
     router.refresh();
   }
 

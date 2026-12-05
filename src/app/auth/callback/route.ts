@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     return NextResponse.redirect(`${origin}/login?error=auth`);
   }
 
-  const allowedNext = new Set(["/onboarding", "/dashboard", "/reset-password"]);
+  const allowedNext = new Set(["/onboarding", "/menus", "/reset-password"]);
   const isRecovery =
     next === "/reset-password" ||
     type === "recovery" ||
@@ -104,7 +104,7 @@ export async function GET(request: Request) {
           where: { userId: data.user.id },
         });
 
-        destination = membership ? "/dashboard" : safeNext;
+        destination = membership ? "/menus" : safeNext;
       } catch (dbError) {
         console.error("[auth/callback] db error:", dbError);
         destination = safeNext === "/onboarding" ? "/onboarding" : safeNext;

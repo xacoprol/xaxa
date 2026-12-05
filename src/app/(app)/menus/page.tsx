@@ -1,12 +1,12 @@
-import { startOfWeek } from "date-fns";
 import { requireHousehold } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { MenusView } from "@/components/menus/menus-view";
 import { parsePrepPlan } from "@/lib/menus/prep-plan";
+import { currentWeekStart } from "@/lib/menus/week";
 
 export default async function MenusPage() {
   const { household, user } = await requireHousehold();
-  const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
+  const weekStart = currentWeekStart();
 
   const [menu, preference] = await Promise.all([
     prisma.weeklyMenu.findUnique({
