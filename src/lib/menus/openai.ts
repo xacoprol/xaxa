@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { z } from "zod";
 import { aggregateQuantities } from "@/lib/menus/aggregate-quantities";
+import { canonicalizeIngredientName } from "@/lib/menus/canonicalize-ingredient";
 import type { PrepDish, PrepMode, PrepPlan } from "@/lib/menus/prep-plan";
 
 type MealTypeName = "DESAYUNO" | "COMIDA" | "CENA";
@@ -82,6 +83,7 @@ export type GeneratedNewMeal = {
   cookMins?: number;
   estimatedMins?: number;
   usesPrep: string[];
+  isCheat?: boolean;
 };
 
 /** Plato sacado del recetario del hogar (se rellena con la receta guardada). */
@@ -367,7 +369,15 @@ ${equipmentRule}
 ${libraryRule}
 ${prepRule}
 ${ingredientRule}
-- Ingredientes del supermercado español normal. Nombres en singular, genéricos y escritos siempre igual en toda la semana ("tomate", "pechuga de pollo", "garbanzo cocido").
+- Ingredientes del supermercado español normal. Nombres en singular, genéricos y escritos siempre igual en toda la semana ("tomate", "pechuga de pollo", "garbanzos cocidos (bote)").
+- Unifica variantes: no digas "arroz integral" y "arroz integral cocido" a la vez — usa siempre "arroz integral" (en seco). Si ya hay una base de arroz del domingo, en el plato no lo vuelvas a listar.
+- Legumbres de guarnición o bowls: compra en BOTE ya cocidas — nombra "garbanzos cocidos (bote)", "lentejas cocidas (bote)", "alubias cocidas (bote)". Solo usa lentejas/garbanzos en seco si el plato principal ES un guiso de legumbre (p.ej. "lentejas estofadas" como plato del día).
+- Incluye al menos un plato principal de lentejas o guiso de legumbre en la semana (comida o cena), además de las guarniciones en bote.
+${
+  !opts.replace && fullWeek
+    ? `- DÍA TRAMPA: exactamente UNA cena de la semana (mejor viernes o sábado) con name exacto "Día trampa", tags ["trampa"], ingredients: [], steps: ["Libre: pedid o cocinad lo que os apetezca."], estimatedMins: 0. No pongas ingredientes de compra en ese hueco.`
+    : ""
+}
 - Sano sin ser de dieta: verdura en casi todas las comidas, legumbre 2–3 veces por semana, pescado 2 veces, proteína magra, cereal integral cuando encaje. Valen versiones caseras y sanas de comida rápida (hamburguesa casera con ensalada, wraps, bowls, pizza sobre tortilla).
 - Cenas más ligeras que las comidas.
 - Recetas nuevas: 3–6 pasos cortos y accionables, dificultad FACIL o MEDIA (nunca ELABORADA), raciones 2.
@@ -496,9 +506,13 @@ export async function generateWeeklyMeals(
         usesPrep,
       });
     } else {
-      const ingredients = m.ingredients ?? [];
+      const tags = m.tags ?? [];
+      const isCheat =
+        tags.some((t) => /trampa/i.test(t)) ||
+        /^d[ií]a\s+trampa$/i.test(m.name.trim());
+      const ingredients = isCheat ? [] : (m.ingredients ?? []);
       const steps = (m.steps ?? []).filter((s) => s.trim());
-      if (ingredients.length === 0 || steps.length < 2) continue;
+      if (!isCheat && (ingredients.length === 0 || steps.length < 2)) continue;
       const prep = m.prepMins ?? undefined;
       const cook = m.cookMins ?? undefined;
       seenSlots.add(slotKey);
@@ -506,19 +520,29 @@ export async function generateWeeklyMeals(
         kind: "new",
         dayOfWeek,
         mealType,
-        name: m.name,
-        description: m.description ?? undefined,
+        name: isCheat ? "Día trampa" : m.name,
+        description: isCheat
+          ? "Libre: pedid o cocinad lo que os apetezca."
+          : m.description ?? undefined,
         ingredients,
-        steps,
+        steps: isCheat
+          ? steps.length
+            ? steps
+            : ["Libre: pedid o cocinad lo que os apetezca."]
+          : steps,
         servings: m.servings ?? 2,
         difficulty: m.difficulty === "ELABORADA" ? "MEDIA" : (m.difficulty ?? "FACIL"),
-        tags: m.tags ?? [],
-        prepMins: prep,
-        cookMins: cook,
-        estimatedMins:
-          m.estimatedMins ??
-          (prep != null || cook != null ? (prep ?? 0) + (cook ?? 0) : undefined),
-        usesPrep,
+        tags: isCheat
+          ? Array.from(new Set([...tags, "trampa"]))
+          : tags,
+        prepMins: isCheat ? undefined : prep,
+        cookMins: isCheat ? undefined : cook,
+        estimatedMins: isCheat
+          ? 0
+          : m.estimatedMins ??
+            (prep != null || cook != null ? (prep ?? 0) + (cook ?? 0) : undefined),
+        usesPrep: isCheat ? [] : usesPrep,
+        isCheat,
       });
     }
     if (opts.replace) break;
@@ -586,14 +610,15 @@ export function buildShoppingList(
       }
 
       if (!name) continue;
-      const key = name.toLowerCase();
+      const displayName = canonicalizeIngredientName(name);
+      const key = displayName.toLowerCase();
       const existing = map.get(key);
       if (existing) {
         existing.count += 1;
         if (qty) existing.quantities.push(qty);
       } else {
         map.set(key, {
-          name,
+          name: displayName,
           quantities: qty ? [qty] : [],
           totalQty: null,
           count: 1,

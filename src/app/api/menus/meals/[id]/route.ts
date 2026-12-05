@@ -40,6 +40,9 @@ export async function GET(
       cookMins: meal.cookMins,
       estimatedMins: meal.estimatedMins,
       isFavorite: meal.isFavorite,
+      isCheat: meal.isCheat,
+      recipeId: meal.recipeId,
+      usesPrep: meal.usesPrep,
     },
   });
 }

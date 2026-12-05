@@ -201,6 +201,8 @@ model Meal {
   estimatedMins Int?
   isFavorite    Boolean        @default(false)
   favoritedById String?        @db.Uuid
+  /// Cena/comida libre (día trampa): no entra en la lista de la compra
+  isCheat       Boolean        @default(false)
   /// Receta del recetario de la que sale este plato (rotación)
   recipeId      String?
   /// Bases de la preparación del domingo que usa este plato

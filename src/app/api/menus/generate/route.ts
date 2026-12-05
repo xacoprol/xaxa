@@ -64,6 +64,7 @@ function mealRow(
     cookMins: m.cookMins ?? null,
     estimatedMins: m.estimatedMins ?? null,
     usesPrep: m.usesPrep,
+    isCheat: m.isCheat ?? false,
   };
 }
 

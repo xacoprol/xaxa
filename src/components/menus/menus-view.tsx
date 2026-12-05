@@ -15,6 +15,7 @@ import {
   ChefHat,
   ChevronRight,
   Clock,
+  Cookie,
   Heart,
   ImagePlus,
   Loader2,
@@ -76,6 +77,8 @@ type Meal = {
   cookMins?: number | null;
   estimatedMins: number | null;
   isFavorite: boolean;
+  /** Día trampa: libre, no entra en la compra */
+  isCheat?: boolean;
   /** Plato que sale del recetario (rotación de favoritos) */
   recipeId?: string | null;
   /** Bases de la preparación del domingo que usa */
@@ -557,6 +560,25 @@ export function MenusView({
     if (tab === "recetas") void loadRecipes();
   }
 
+  async function toggleCheat(id: string) {
+    const res = await fetch(`/api/menus/meals/${id}/cheat`, {
+      method: "PATCH",
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const patch = {
+      isCheat: data.meal.isCheat as boolean,
+      tags: data.meal.tags as string[] | undefined,
+    };
+    setMeals((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, ...patch } : m))
+    );
+    if (selected?.kind === "meal" && selected.id === id) {
+      setSelected({ ...selected, ...patch });
+    }
+    void loadShopping({ silent: true });
+  }
+
   async function loadShopping(opts?: { silent?: boolean }) {
     const fetchId = ++shoppingFetchIdRef.current;
     if (!opts?.silent) setShoppingLoading(true);
@@ -1034,6 +1056,7 @@ export function MenusView({
                       loading={!!slot.meal && regenMealId === slot.meal.id}
                       onOpen={openMeal}
                       onFavorite={toggleFavorite}
+                      onCheat={toggleCheat}
                     />
                   ))}
                 </div>
@@ -1543,6 +1566,11 @@ export function MenusView({
           onFavorite={
             selected.kind === "meal"
               ? () => toggleFavorite(selected.id)
+              : undefined
+          }
+          onCheat={
+            selected.kind === "meal"
+              ? () => toggleCheat(selected.id)
               : undefined
           }
           onRemoveRecipe={
@@ -2082,6 +2110,7 @@ function DayMealRow({
   loading,
   onOpen,
   onFavorite,
+  onCheat,
 }: {
   label: string;
   meal?: Meal;
@@ -2090,6 +2119,7 @@ function DayMealRow({
   loading?: boolean;
   onOpen: (m: Meal) => void;
   onFavorite: (id: string) => void;
+  onCheat: (id: string) => void;
 }) {
   if (!meal) {
     return (
@@ -2105,10 +2135,13 @@ function DayMealRow({
     );
   }
 
+  const isCheat = !!meal.isCheat;
+
   return (
     <div
       className={cn(
         "relative flex items-stretch gap-3 rounded-3xl bg-white p-3 shadow-soft transition active:scale-[0.99]",
+        isCheat && "ring-1 ring-rose-200/80",
         loading && "opacity-60"
       )}
     >
@@ -2130,7 +2163,13 @@ function DayMealRow({
             {meal.name}
           </span>
           <span className="mt-auto flex flex-wrap items-center gap-1.5 pt-1.5 text-xs text-stone-500">
-            {meal.estimatedMins != null && (
+            {isCheat && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-1.5 py-0.5 text-rose-800">
+                <Cookie className="h-3 w-3" />
+                Trampa
+              </span>
+            )}
+            {!isCheat && meal.estimatedMins != null && (
               <span className="inline-flex items-center gap-1">
                 <Clock className="h-3.5 w-3.5" />
                 {meal.estimatedMins} min
@@ -2141,27 +2180,28 @@ function DayMealRow({
                 Recetario
               </span>
             )}
-            {prepDish ? (
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5",
-                  prepDish.storage === "congelador"
-                    ? "bg-sky-50 text-sky-800"
-                    : "bg-teal-50 text-teal-800"
-                )}
-              >
-                {prepDish.storage === "congelador" && (
-                  <Snowflake className="h-3 w-3" />
-                )}
-                Táper del domingo
-              </span>
-            ) : (
-              (meal.usesPrep?.length ?? 0) > 0 && (
-                <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-teal-800">
-                  Del domingo
+            {!isCheat &&
+              (prepDish ? (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5",
+                    prepDish.storage === "congelador"
+                      ? "bg-sky-50 text-sky-800"
+                      : "bg-teal-50 text-teal-800"
+                  )}
+                >
+                  {prepDish.storage === "congelador" && (
+                    <Snowflake className="h-3 w-3" />
+                  )}
+                  Táper del domingo
                 </span>
-              )
-            )}
+              ) : (
+                (meal.usesPrep?.length ?? 0) > 0 && (
+                  <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-teal-800">
+                    Del domingo
+                  </span>
+                )
+              ))}
           </span>
         </span>
       </button>
@@ -2178,8 +2218,25 @@ function DayMealRow({
           )}
         />
       </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onCheat(meal.id);
+        }}
+        className="absolute bottom-2 right-2 rounded-full p-2 active:bg-rose-50"
+        aria-label={isCheat ? "Quitar día trampa" : "Marcar día trampa"}
+        title={isCheat ? "Quitar día trampa" : "Marcar día trampa"}
+      >
+        <Cookie
+          className={cn(
+            "h-5 w-5",
+            isCheat ? "fill-rose-500 text-rose-500" : "text-stone-300"
+          )}
+        />
+      </button>
       {loading && (
-        <Loader2 className="absolute bottom-3 right-3 h-4 w-4 animate-spin text-amber-600" />
+        <Loader2 className="absolute bottom-3 right-10 h-4 w-4 animate-spin text-amber-600" />
       )}
     </div>
   );
@@ -2209,6 +2266,7 @@ function RecipeSheet({
   prepDish,
   onClose,
   onFavorite,
+  onCheat,
   onRemoveRecipe,
   onReplace,
   replaceLoading,
@@ -2219,6 +2277,7 @@ function RecipeSheet({
   prepDish?: PrepDish;
   onClose: () => void;
   onFavorite?: () => void;
+  onCheat?: () => void;
   onRemoveRecipe?: () => void;
   onReplace?: () => void;
   replaceLoading?: boolean;
@@ -2228,6 +2287,7 @@ function RecipeSheet({
   const difficulty = item.difficulty ?? "MEDIA";
   const mins = item.estimatedMins;
   const ingredients = Array.isArray(item.ingredients) ? item.ingredients : [];
+  const isCheat = item.kind === "meal" && !!item.isCheat;
 
   return (
     <div
@@ -2271,6 +2331,24 @@ function RecipeSheet({
               )}
             </div>
             <div className="flex shrink-0 gap-1">
+              {item.kind === "meal" && onCheat && (
+                <button
+                  type="button"
+                  onClick={onCheat}
+                  className="rounded-xl p-2 hover:bg-rose-50"
+                  aria-label={isCheat ? "Quitar día trampa" : "Marcar día trampa"}
+                  title={isCheat ? "Quitar día trampa" : "Marcar día trampa"}
+                >
+                  <Cookie
+                    className={cn(
+                      "h-5 w-5",
+                      isCheat
+                        ? "fill-rose-500 text-rose-500"
+                        : "text-stone-300"
+                    )}
+                  />
+                </button>
+              )}
               {item.kind === "meal" && onReplace && (
                 <button
                   type="button"
@@ -2304,17 +2382,32 @@ function RecipeSheet({
             </div>
           </div>
 
+          {isCheat && (
+            <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2.5 text-sm text-rose-900">
+              Día trampa: no entra en la lista de la compra. Marcado como lo que
+              hayáis pedido o cocinado fuera del menú.
+            </p>
+          )}
+
           <div className="mt-4 flex flex-wrap gap-3 text-xs text-stone-600">
-            <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 font-medium text-amber-800">
-              {DIFFICULTY_LABEL[difficulty]}
-            </span>
-            {mins != null && (
+            {!isCheat && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 font-medium text-amber-800">
+                {DIFFICULTY_LABEL[difficulty]}
+              </span>
+            )}
+            {isCheat && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1.5 font-medium text-rose-800">
+                <Cookie className="h-3.5 w-3.5" />
+                Trampa
+              </span>
+            )}
+            {!isCheat && mins != null && (
               <span className="inline-flex items-center gap-1 rounded-lg bg-stone-100 px-2.5 py-1.5">
                 <Clock className="h-3.5 w-3.5" />
                 {mins} min
               </span>
             )}
-            {item.servings != null && (
+            {!isCheat && item.servings != null && (
               <span className="inline-flex items-center gap-1 rounded-lg bg-stone-100 px-2.5 py-1.5">
                 <Users className="h-3.5 w-3.5" />
                 {item.servings} raciones
@@ -2363,41 +2456,56 @@ function RecipeSheet({
             </p>
           )}
 
-          <h4 className="mt-6 text-sm font-semibold text-stone-800">
-            Ingredientes
-          </h4>
-          {ingredients.length === 0 && item.kind === "meal" ? (
-            <p className="mt-2 text-sm text-stone-400">Cargando receta…</p>
-          ) : (
-            <ul className="mt-2 space-y-1.5 text-sm text-stone-600">
-              {ingredients.map((ing, i) => (
-                <li key={i} className="flex gap-2">
-                  <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-amber-500" />
-                  <span>{formatIngredient(ing)}</span>
-                </li>
-              ))}
-            </ul>
+          {!isCheat && (
+            <>
+              <h4 className="mt-6 text-sm font-semibold text-stone-800">
+                Ingredientes
+              </h4>
+              {ingredients.length === 0 && item.kind === "meal" ? (
+                <p className="mt-2 text-sm text-stone-400">Cargando receta…</p>
+              ) : (
+                <ul className="mt-2 space-y-1.5 text-sm text-stone-600">
+                  {ingredients.map((ing, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-amber-500" />
+                      <span>{formatIngredient(ing)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <h4 className="mt-6 text-sm font-semibold text-stone-800">Pasos</h4>
+              {item.steps.length === 0 && item.kind === "meal" ? (
+                <p className="mt-2 text-sm text-stone-400">Cargando pasos…</p>
+              ) : (
+                <ol className="mt-2 space-y-3">
+                  {item.steps.map((s, i) => (
+                    <li key={i} className="flex gap-3 text-sm text-stone-700">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy text-[11px] font-semibold text-white">
+                        {i + 1}
+                      </span>
+                      <span className="pt-0.5 leading-relaxed">{s}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </>
           )}
 
-          <h4 className="mt-6 text-sm font-semibold text-stone-800">Pasos</h4>
-          {item.steps.length === 0 && item.kind === "meal" ? (
-            <p className="mt-2 text-sm text-stone-400">Cargando pasos…</p>
-          ) : (
-            <ol className="mt-2 space-y-3">
-              {item.steps.map((s, i) => (
-                <li key={i} className="flex gap-3 text-sm text-stone-700">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-navy text-[11px] font-semibold text-white">
-                    {i + 1}
-                  </span>
-                  <span className="pt-0.5 leading-relaxed">{s}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-
-          {item.kind === "meal" && onReplace && (
+          {item.kind === "meal" && onCheat && (
             <Button
               className="mt-6 w-full"
+              variant="secondary"
+              onClick={onCheat}
+            >
+              <Cookie className="h-4 w-4" />
+              {isCheat ? "Quitar día trampa" : "Marcar como día trampa"}
+            </Button>
+          )}
+
+          {item.kind === "meal" && onReplace && !isCheat && (
+            <Button
+              className="mt-3 w-full"
               variant="secondary"
               loading={replaceLoading}
               onClick={onReplace}
@@ -2514,33 +2622,39 @@ function ShoppingPanel({
                 onClick={() => onToggle(item.name)}
                 className="min-w-0 flex-1 text-left"
               >
-                <p
-                  className={cn(
-                    "text-[15px] font-medium text-stone-900",
-                    done && "line-through decoration-stone-400"
-                  )}
-                >
-                  {item.name}
-                </p>
-                <p className="text-xs text-stone-400">
-                  {item.totalQty
-                    ? item.totalQty
-                    : item.quantities.length > 0
-                      ? item.quantities.join(" + ")
-                      : item.count > 1
-                        ? `×${item.count}`
-                        : "—"}
-                  {item.unitPrice != null && (
-                    <span className="text-stone-300">
-                      {" "}
-                      · {item.unitPrice.toLocaleString("es-ES", {
-                        style: "currency",
-                        currency: "EUR",
-                      })}
-                      /{priceUnit}
-                    </span>
-                  )}
-                </p>
+                <div className="flex items-baseline justify-between gap-3">
+                  <p
+                    className={cn(
+                      "min-w-0 text-[15px] font-medium text-stone-900",
+                      done && "line-through decoration-stone-400"
+                    )}
+                  >
+                    {item.name}
+                  </p>
+                  <p
+                    className={cn(
+                      "shrink-0 text-base font-semibold tabular-nums text-teal-800",
+                      done && "text-stone-400 line-through"
+                    )}
+                  >
+                    {item.totalQty
+                      ? item.totalQty
+                      : item.quantities.length > 0
+                        ? item.quantities.join(" + ")
+                        : item.count > 1
+                          ? `×${item.count}`
+                          : "—"}
+                  </p>
+                </div>
+                {item.unitPrice != null && (
+                  <p className="mt-0.5 text-xs text-stone-400">
+                    {item.unitPrice.toLocaleString("es-ES", {
+                      style: "currency",
+                      currency: "EUR",
+                    })}
+                    /{priceUnit}
+                  </p>
+                )}
               </button>
 
               {!editPrices && item.lineEstimate != null && (

@@ -48,7 +48,9 @@ export async function GET(request: Request) {
     parsePrepPlan(menu.prepPlan)?.bases.map((b) => b.ingredients ?? []) ?? [];
   const baseItems = buildShoppingList([
     ...prepIngredients,
-    ...menu.meals.map((m) => m.ingredients),
+    ...menu.meals
+      .filter((m) => !m.isCheat)
+      .map((m) => m.ingredients),
   ]);
   const keys = baseItems.map((i) => normalizeIngredientKey(i.name));
 
