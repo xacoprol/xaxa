@@ -1051,11 +1051,11 @@ export function MenusView({
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-semibold text-stone-900">
                       {prepPlan.mode === "todo"
-                        ? "Cocinar la semana el domingo"
-                        : "Preparar bases el domingo"}
+                        ? "Batch cooking · toda la semana"
+                        : "Batch cooking · bases del domingo"}
                     </span>
                     <span className="block text-xs text-stone-600">
-                      {prepPlan.totalMins} min · ver pasos ordenados
+                      {prepPlan.totalMins} min · ver pasos en Preparar
                     </span>
                   </span>
                   <ChevronRight className="h-5 w-5 shrink-0 text-stone-400" />
@@ -1842,6 +1842,20 @@ function PrepTab({
     [plan, meals]
   );
 
+  const effectiveMode: PrepMode = plan?.mode ?? prepMode;
+  const batchLabel =
+    effectiveMode === "todo"
+      ? "Batch cooking · toda la semana el domingo"
+      : effectiveMode === "bases"
+        ? "Batch cooking · bases el domingo"
+        : "Sin batch cooking · cocináis cada día";
+  const batchHint =
+    effectiveMode === "todo"
+      ? "Cocináis casi todo el domingo; entre semana recalentáis el táper."
+      : effectiveMode === "bases"
+        ? "El domingo hacéis bases; entre semana solo montáis el plato."
+        : "No hay sesión de domingo. Cambiadlo en Ajustes si queréis batch cooking.";
+
   const header = (
     <div className="space-y-3">
       <WeekSwitch
@@ -1850,15 +1864,27 @@ function PrepTab({
         onChange={onGoWeek}
       />
       <div>
-        <h1 className="font-display text-2xl font-semibold text-stone-900">
-          {plan?.mode === "todo" ? "Cocinar la semana" : "Preparar el domingo"}
+        <p
+          className={cn(
+            "inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide",
+            effectiveMode === "ninguna"
+              ? "bg-stone-100 text-stone-600"
+              : "bg-teal-50 text-teal-800"
+          )}
+        >
+          {batchLabel}
+        </p>
+        <h1 className="font-display mt-1.5 text-2xl font-semibold text-stone-900">
+          {plan?.mode === "todo"
+            ? "Cocinar la semana"
+            : plan
+              ? "Preparar el domingo"
+              : "Preparar"}
         </h1>
-        <p className="text-sm text-stone-500">
+        <p className="mt-0.5 text-sm text-stone-500">
           {plan
-            ? `${plan.totalMins} min · ${done.size} de ${plan.steps.length} pasos hechos`
-            : isNextWeek
-              ? "Para la semana que viene"
-              : "Para esta semana"}
+            ? `${batchHint} · ${plan.totalMins} min · ${done.size}/${plan.steps.length} hechos`
+            : batchHint}
         </p>
       </div>
       {!isNextWeek && isWeekend && (
@@ -1883,7 +1909,7 @@ function PrepTab({
         {header}
         {prepMode === "ninguna" ? (
           <EmptyHint
-            text="Ahora mismo cocináis cada día. Si preferís dejarlo todo hecho el domingo, cambiadlo en Ajustes y cread el menú de nuevo."
+            text="Ahora mismo no usáis batch cooking (cocináis cada día). Si queréis bases o toda la semana el domingo, cambiadlo en Ajustes y cread el menú de nuevo."
             action="Ir a Ajustes"
             onAction={onGoSettings}
           />
@@ -1891,8 +1917,8 @@ function PrepTab({
           <EmptyHint
             text={
               meals.length
-                ? "Este menú se creó sin preparación de domingo. Crea un menú nuevo para la semana y aparecerá aquí, en orden."
-                : "Cuando creéis el menú, aquí aparecerá todo lo que hay que cocinar el domingo, en orden."
+                ? "Tenéis batch cooking activado, pero este menú se generó sin plan de domingo. Cread un menú nuevo y aparecerá aquí el plan ordenado."
+                : "Cuando creéis el menú, aquí saldrá el plan de batch cooking del domingo, paso a paso."
             }
             action="Ir al menú"
             onAction={onGoMenu}

@@ -12,7 +12,6 @@ import { useRouter } from "next/navigation";
 import { Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { computeHuchaBalance } from "@/lib/hucha/balance";
 import { cn } from "@/lib/utils";
@@ -125,7 +124,47 @@ export function HuchaView({
     [deposits]
   );
 
+  /** Conceptos ya usados (más recientes / frecuentes primero). */
+  const conceptSuggestions = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number; last: number }>();
+    for (const d of deposits) {
+      if (d.kind !== "IN" || !d.note?.trim()) continue;
+      const label = d.note.trim();
+      const key = label
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "");
+      const prev = counts.get(key);
+      const last = new Date(d.createdAt).getTime();
+      if (prev) {
+        prev.count += 1;
+        prev.last = Math.max(prev.last, last);
+      } else {
+        counts.set(key, { label, count: 1, last });
+      }
+    }
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count || b.last - a.last)
+      .slice(0, 12)
+      .map((c) => c.label);
+  }, [deposits]);
+
+  const filteredConcepts = useMemo(() => {
+    const q = note.trim().toLowerCase();
+    if (!q) return conceptSuggestions;
+    return conceptSuggestions.filter(
+      (c) =>
+        c.toLowerCase().includes(q) &&
+        c.toLowerCase() !== q
+    );
+  }, [conceptSuggestions, note]);
+
   const displayBalance = useCountUp(balance);
+
+  function closeForm() {
+    setShowForm(false);
+    setError(null);
+  }
 
   function playDepositAnim(amount: number) {
     setCoin(true);
@@ -179,6 +218,8 @@ export function HuchaView({
       setDeposits((prev) => [data.deposit, ...prev]);
       setAmountInput("");
       setNote("");
+      setDate(new Date().toISOString().slice(0, 10));
+      setDepositedById(currentUserId);
       setShowForm(false);
       router.refresh();
     } catch {
@@ -337,82 +378,6 @@ export function HuchaView({
       </section>
 
       <div className="space-y-5 px-4 pt-5 sm:px-0">
-        {showForm && (
-          <form
-            onSubmit={onSubmit}
-            className="hucha-pop space-y-3 rounded-[1.35rem] border border-amber-100 bg-white/90 p-4 shadow-[0_12px_40px_rgba(180,100,0,0.08)] backdrop-blur-sm"
-          >
-            <p className="font-display text-lg font-semibold text-stone-900">
-              ¿Cuánto metéis?
-            </p>
-            <Input
-              id="amount"
-              label="Importe (€)"
-              inputMode="decimal"
-              autoComplete="off"
-              autoFocus
-              placeholder="10,00"
-              value={amountInput}
-              onChange={(e) =>
-                setAmountInput(sanitizeEuroTyping(e.target.value))
-              }
-              required
-            />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Input
-                id="date"
-                label="Fecha"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                required
-              />
-              <Select
-                id="who"
-                label="Quién"
-                value={depositedById}
-                onChange={(e) => setDepositedById(e.target.value)}
-              >
-                {members.map((m) => (
-                  <option key={m.userId} value={m.userId}>
-                    {m.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <Input
-              id="note"
-              label="Nota (opcional)"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Monedas del sofá…"
-            />
-            {error && (
-              <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-                {error}
-              </p>
-            )}
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                className="flex-1"
-                onClick={() => setShowForm(false)}
-              >
-                Cancelar
-              </Button>
-              <Button
-                type="submit"
-                variant="amber"
-                className="flex-1"
-                loading={loading}
-              >
-                ¡Dentro!
-              </Button>
-            </div>
-          </form>
-        )}
-
         <section className="space-y-3 pb-[env(safe-area-inset-bottom)]">
           <h2 className="font-display text-lg font-semibold text-stone-800">
             Movimientos
@@ -459,13 +424,22 @@ export function HuchaView({
                       <p className="font-medium text-stone-900">
                         {isEmpty
                           ? "Hucha abierta"
-                          : `+ ${formatCurrency(d.amount)}`}
+                          : d.note?.trim()
+                            ? d.note.trim()
+                            : `+ ${formatCurrency(d.amount)}`}
                       </p>
                       <p className="truncate text-xs text-stone-400">
+                        {!isEmpty && (
+                          <>
+                            <span className="font-medium text-amber-800/80">
+                              {formatCurrency(d.amount)}
+                            </span>
+                            {" · "}
+                          </>
+                        )}
                         {formatDate(d.date)}
                         {" · "}
                         {d.depositedBy.name}
-                        {d.note ? ` · ${d.note}` : ""}
                         {isEmpty ? ` · ${formatCurrency(d.amount)}` : ""}
                       </p>
                     </div>
@@ -486,6 +460,169 @@ export function HuchaView({
           )}
         </section>
       </div>
+
+      {/* Sheet móvil: meter dinero */}
+      {showForm && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-stone-900/45 sm:items-center sm:p-4"
+          onClick={() => !loading && closeForm()}
+        >
+          <form
+            onSubmit={onSubmit}
+            className="hucha-pop flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[1.75rem] bg-white shadow-xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 px-5 py-4">
+              <div>
+                <h3 className="font-display text-xl font-semibold text-stone-900">
+                  Meter dinero
+                </h3>
+                <p className="text-sm text-stone-500">Apunta lo que entra en el bloque</p>
+              </div>
+              <button
+                type="button"
+                className="rounded-full p-2 text-stone-400 hover:bg-stone-100"
+                onClick={closeForm}
+                disabled={loading}
+                aria-label="Cerrar"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-5 overflow-y-auto px-5 py-5">
+              <div className="space-y-2">
+                <label
+                  htmlFor="amount"
+                  className="block text-sm font-medium text-stone-700"
+                >
+                  Importe
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-semibold text-amber-700/70">
+                    €
+                  </span>
+                  <input
+                    id="amount"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    autoFocus
+                    placeholder="0,00"
+                    value={amountInput}
+                    onChange={(e) =>
+                      setAmountInput(sanitizeEuroTyping(e.target.value))
+                    }
+                    required
+                    className="h-16 w-full rounded-2xl border border-amber-200/80 bg-amber-50/40 pl-12 pr-4 text-3xl font-semibold tabular-nums text-stone-900 outline-none placeholder:text-stone-300 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-sm font-medium text-stone-700">Quién</p>
+                <div className="flex flex-wrap gap-2">
+                  {members.map((m) => {
+                    const active = depositedById === m.userId;
+                    return (
+                      <button
+                        key={m.userId}
+                        type="button"
+                        onClick={() => setDepositedById(m.userId)}
+                        className={cn(
+                          "min-h-11 rounded-full px-4 text-sm font-semibold transition",
+                          active
+                            ? "bg-navy text-white shadow-sm"
+                            : "bg-stone-100 text-stone-600 active:bg-stone-200"
+                        )}
+                      >
+                        {m.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  htmlFor="concept"
+                  className="block text-sm font-medium text-stone-700"
+                >
+                  Concepto
+                </label>
+                <input
+                  id="concept"
+                  type="text"
+                  enterKeyHint="done"
+                  autoComplete="off"
+                  placeholder="Guardería, joyas, monedas…"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  className="h-12 w-full rounded-2xl border border-stone-200 bg-white px-4 text-base text-stone-900 outline-none placeholder:text-stone-400 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                />
+                {filteredConcepts.length > 0 && (
+                  <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    {filteredConcepts.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setNote(c)}
+                        className={cn(
+                          "shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium transition",
+                          note.trim().toLowerCase() === c.toLowerCase()
+                            ? "border-amber-400 bg-amber-100 text-amber-950"
+                            : "border-stone-200 bg-stone-50 text-stone-700 active:bg-amber-50"
+                        )}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {conceptSuggestions.length === 0 && (
+                  <p className="text-xs text-stone-400">
+                    La próxima vez saldrán aquí los conceptos que vayáis usando.
+                  </p>
+                )}
+              </div>
+
+              <Input
+                id="date"
+                label="Fecha"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                required
+              />
+
+              {error && (
+                <p className="rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-700">
+                  {error}
+                </p>
+              )}
+            </div>
+
+            <div className="flex gap-2 border-t border-stone-100 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-12 flex-1"
+                onClick={closeForm}
+                disabled={loading}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                variant="amber"
+                className="h-12 flex-[1.4]"
+                loading={loading}
+              >
+                ¡Dentro!
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {confirmEmpty && (
         <div
@@ -521,7 +658,7 @@ export function HuchaView({
                 {error}
               </p>
             )}
-            <div className="mt-5 flex gap-2">
+            <div className="mt-5 flex gap-2 pb-[env(safe-area-inset-bottom)]">
               <Button
                 variant="secondary"
                 className="flex-1"
