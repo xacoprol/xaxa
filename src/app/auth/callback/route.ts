@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import type { EmailOtpType } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { canRegisterNewUser } from "@/lib/app-config";
@@ -19,12 +20,18 @@ function siteOrigin(request: Request) {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
+  // token_hash no depende del navegador donde se pidió el enlace (a diferencia de PKCE)
+  const tokenHash = searchParams.get("token_hash");
   const next = searchParams.get("next") ?? "/onboarding";
   const type = searchParams.get("type");
   const origin = siteOrigin(request);
 
-  if (!code) {
-    return NextResponse.redirect(`${origin}/login?error=auth`);
+  if (!code && !tokenHash) {
+    const isRecoveryLink =
+      next === "/reset-password" || type === "recovery" || type === "invite";
+    return NextResponse.redirect(
+      `${origin}${isRecoveryLink ? "/reset-password?error=link" : "/login?error=auth"}`
+    );
   }
 
   const allowedNext = new Set(["/onboarding", "/menus", "/reset-password"]);
@@ -67,12 +74,29 @@ export async function GET(request: Request) {
       },
     });
 
-    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    const { data, error } = tokenHash
+      ? await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: (type ?? "recovery") as EmailOtpType,
+        })
+      : await supabase.auth.exchangeCodeForSession(code!);
     if (error || !data.user) {
-      console.error("[auth/callback] exchange failed:", error?.message);
+      console.error(
+        "[auth/callback] exchange failed:",
+        tokenHash ? "token_hash" : "code",
+        error?.code,
+        error?.message
+      );
+      // PKCE sin verifier: el enlace se abrió en otro navegador/app distinto
+      const reason =
+        !tokenHash && /code verifier|code_verifier/i.test(error?.message ?? "")
+          ? "&reason=browser"
+          : "";
       return NextResponse.redirect(
         `${origin}${
-          isRecovery ? "/reset-password?error=link" : "/login?error=auth"
+          isRecovery
+            ? `/reset-password?error=link${reason}`
+            : "/login?error=auth"
         }`
       );
     }

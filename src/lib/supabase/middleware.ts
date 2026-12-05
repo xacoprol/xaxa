@@ -4,7 +4,9 @@ import { HIDDEN_SECTIONS, HOME_PATH } from "@/lib/constants";
 
 export async function updateSession(request: NextRequest) {
   const path = request.nextUrl.pathname;
-  const hasCode = request.nextUrl.searchParams.has("code");
+  const hasCode =
+    request.nextUrl.searchParams.has("code") ||
+    request.nextUrl.searchParams.has("token_hash");
   const authType = request.nextUrl.searchParams.get("type");
 
   // PKCE: el code puede caer en /, /login o /reset-password → unificar en callback

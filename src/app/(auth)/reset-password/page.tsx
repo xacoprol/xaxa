@@ -32,11 +32,26 @@ export default function ResetPasswordPage() {
 
     async function establishSession() {
       const params = new URLSearchParams(window.location.search);
-      if (params.get("error") === "link") {
+      const hashParams = new URLSearchParams(
+        window.location.hash.replace(/^#/, "")
+      );
+      const linkError =
+        params.get("error") ?? hashParams.get("error") ?? null;
+      if (linkError) {
+        const errorCode =
+          params.get("error_code") ?? hashParams.get("error_code");
+        let message = "El enlace no es válido o ha caducado. Pide uno nuevo.";
+        if (params.get("reason") === "browser") {
+          message =
+            "Abre el enlace en el mismo navegador desde el que lo pediste, o pide uno nuevo desde aquí.";
+        } else if (errorCode === "otp_expired") {
+          message =
+            "El enlace ha caducado o ya se usó. Pide uno nuevo (solo vale el último que te enviemos).";
+        }
         if (!cancelled) {
           setReady(false);
           setChecking(false);
-          setError("El enlace no es válido o ha caducado.");
+          setError(message);
         }
         return;
       }
