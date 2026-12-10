@@ -105,6 +105,8 @@ export type PreferenceInput = {
   mealsPerWeek: number;
   extraNotes: string | null;
   weekdayMaxMins: number;
+  /** Tope de compra semanal en €; null = sin límite */
+  weeklyBudgetEuros: number | null;
   equipment: string[];
   prepMode: PrepMode;
   newMealsPercent: number;
@@ -163,6 +165,8 @@ export type HouseholdRules = {
   prepMode: PrepMode;
   newMealsPercent: number;
   mealsPerWeek: number;
+  /** Tope de compra semanal (€); null = sin límite */
+  weeklyBudgetEuros: number | null;
 };
 
 /** Junta las preferencias de los miembros en unas reglas comunes para el hogar. */
@@ -175,6 +179,7 @@ export function combineRules(prefs: PreferenceInput[]): HouseholdRules {
       prepMode: "bases",
       newMealsPercent: 30,
       mealsPerWeek: 14,
+      weeklyBudgetEuros: null,
     };
   }
   const weekdayMaxMins = Math.max(
@@ -184,6 +189,9 @@ export function combineRules(prefs: PreferenceInput[]): HouseholdRules {
   const equipment = Array.from(
     new Set(prefs.flatMap((p) => p.equipment.map((e) => e.trim())).filter(Boolean))
   );
+  const budgets = prefs
+    .map((p) => p.weeklyBudgetEuros)
+    .filter((n): n is number => n != null && n > 0);
   return {
     weekdayMaxMins,
     weekendMaxMins: weekdayMaxMins + 20,
@@ -200,6 +208,8 @@ export function combineRules(prefs: PreferenceInput[]): HouseholdRules {
     mealsPerWeek: Math.round(
       prefs.reduce((s, p) => s + p.mealsPerWeek, 0) / prefs.length
     ),
+    // El tope más bajo manda (el más restrictivo del hogar)
+    weeklyBudgetEuros: budgets.length ? Math.min(...budgets) : null,
   };
 }
 
@@ -254,7 +264,11 @@ function buildPrompt(opts: GenerateOptions, rules: HouseholdRules, reuseCount: n
   const wantPrep = fullWeek && rules.prepMode === "bases";
   const wantAllSunday = fullWeek && rules.prepMode === "todo";
   const sundayDays = slots.days.filter((d) => d <= 4);
-  const ingredientBudget = Math.round(10 + slotCount * 1.1);
+  const ingredientBudget = Math.round(
+    rules.weeklyBudgetEuros != null && rules.weeklyBudgetEuros <= 50
+      ? 8 + slotCount * 0.85
+      : 10 + slotCount * 1.1
+  );
 
   const scope = replace
     ? `Genera EXACTAMENTE 1 plato: dayOfWeek=${replace.dayOfWeek} (${DAY_NAMES[replace.dayOfWeek]}), mealType="${replace.mealType}".`
@@ -373,6 +387,11 @@ ${ingredientRule}
 - Unifica variantes: no digas "arroz integral" y "arroz integral cocido" a la vez — usa siempre "arroz integral" (en seco). Si ya hay una base de arroz del domingo, en el plato no lo vuelvas a listar.
 - Legumbres de guarnición o bowls: compra en BOTE ya cocidas — nombra "garbanzos cocidos (bote)", "lentejas cocidas (bote)", "alubias cocidas (bote)". Solo usa lentejas/garbanzos en seco si el plato principal ES un guiso de legumbre (p.ej. "lentejas estofadas" como plato del día).
 - Incluye al menos un plato principal de lentejas o guiso de legumbre en la semana (comida o cena), además de las guarniciones en bote.
+${
+  rules.weeklyBudgetEuros != null
+    ? `- PRESUPUESTO DE COMPRA: la lista de la semana debe poder hacerse por unos ${rules.weeklyBudgetEuros} € o menos (Mercadona/Lidl/Dia, 2 personas; sin contar el día trampa). Prioriza huevo, pollo, pavo, atún/sardinas en lata, pescado congelado barato, legumbres en bote, pasta, arroz, verdura de temporada y congelada. Evita solomillo, salmón fresco, marisco, frutos secos a granel, quesos premium y ultraprocesados caros. Reutiliza ingredientes con más fuerza (un pollo rinde 2–3 platos). Si usas el recetario, elige las recetas más económicas.`
+    : ""
+}
 ${
   !opts.replace && fullWeek
     ? `- DÍA TRAMPA: exactamente UNA cena de la semana (mejor viernes o sábado) con name exacto "Día trampa", tags ["trampa"], ingredients: [], steps: ["Libre: pedid o cocinad lo que os apetezca."], estimatedMins: 0. No pongas ingredientes de compra en ese hueco.`

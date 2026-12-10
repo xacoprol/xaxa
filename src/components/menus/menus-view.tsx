@@ -257,6 +257,7 @@ type PreferenceInitial = {
   mealsPerWeek: number;
   extraNotes: string | null;
   weekdayMaxMins: number;
+  weeklyBudgetEuros: number | null;
   equipment: string[];
   prepMode: PrepMode;
   newMealsPercent: number;
@@ -1173,6 +1174,31 @@ export function MenusView({
                   ? `${shoppingTotals.done} de ${shopping.length} en el carro`
                   : "Para todo el menú de la semana"}
               </p>
+              {preferenceInitial?.weeklyBudgetEuros != null &&
+                shopping &&
+                shoppingTotals.pricedCount > 0 && (
+                  <p
+                    className={cn(
+                      "mt-1 text-sm font-medium",
+                      shoppingTotals.estimatedTotal >
+                        preferenceInitial.weeklyBudgetEuros
+                        ? "text-rose-700"
+                        : "text-teal-800"
+                    )}
+                  >
+                    Estimado{" "}
+                    {shoppingTotals.estimatedTotal.toLocaleString("es-ES", {
+                      style: "currency",
+                      currency: "EUR",
+                      maximumFractionDigits: 0,
+                    })}{" "}
+                    / {preferenceInitial.weeklyBudgetEuros} €
+                    {shoppingTotals.estimatedTotal >
+                    preferenceInitial.weeklyBudgetEuros
+                      ? " · por encima del tope"
+                      : ""}
+                  </p>
+                )}
             </div>
             {shopping && shopping.length > 0 && (
               <div className="flex shrink-0 gap-1">

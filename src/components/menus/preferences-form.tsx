@@ -91,6 +91,9 @@ function noteAlreadyCovered(notes: string, suggestion: string) {
 
 const TIME_OPTIONS = [15, 20, 25, 30, 40];
 
+/** Presupuestos típicos de súper semanal para 2 personas (sin día trampa). */
+const BUDGET_OPTIONS = [40, 50, 60, 80, 100];
+
 const EQUIPMENT_SUGGESTIONS = [
   "airfryer",
   "horno",
@@ -238,6 +241,7 @@ export function PreferencesForm({
     mealsPerWeek: number;
     extraNotes: string | null;
     weekdayMaxMins: number;
+    weeklyBudgetEuros: number | null;
     equipment: string[];
     prepMode: PrepMode;
     newMealsPercent: number;
@@ -261,6 +265,9 @@ export function PreferencesForm({
   const [extraNotes, setExtraNotes] = useState(initial?.extraNotes ?? "");
   const [weekdayMaxMins, setWeekdayMaxMins] = useState(
     initial?.weekdayMaxMins ?? 25
+  );
+  const [weeklyBudgetEuros, setWeeklyBudgetEuros] = useState<number | null>(
+    initial?.weeklyBudgetEuros ?? null
   );
   const [equipment, setEquipment] = useState<string[]>(
     initial?.equipment ?? []
@@ -292,6 +299,7 @@ export function PreferencesForm({
     setMealsPerWeek(initial.mealsPerWeek ?? 14);
     setExtraNotes(initial.extraNotes ?? "");
     setWeekdayMaxMins(initial.weekdayMaxMins ?? 25);
+    setWeeklyBudgetEuros(initial.weeklyBudgetEuros ?? null);
     setEquipment(initial.equipment ?? []);
     setPrepMode(initial.prepMode ?? "bases");
     setNewMealsPercent(initial.newMealsPercent ?? 30);
@@ -327,6 +335,7 @@ export function PreferencesForm({
         mealsPerWeek,
         extraNotes: extraNotes.trim() || null,
         weekdayMaxMins,
+        weeklyBudgetEuros,
         equipment,
         prepMode,
         newMealsPercent,
@@ -374,6 +383,52 @@ export function PreferencesForm({
                 {mins}
               </p>
               <p className="text-[11px] text-stone-500">min</p>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-2.5">
+        <div>
+          <p className="text-sm font-medium text-stone-800">
+            Gasto semanal del súper
+          </p>
+          <p className="text-xs text-stone-500">
+            Tope orientativo para la lista · al generar el menú prioriza recetas
+            que encajen
+          </p>
+        </div>
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+          <button
+            type="button"
+            onClick={() => setWeeklyBudgetEuros(null)}
+            className={cn(
+              "rounded-xl border px-2 py-2.5 text-center transition",
+              weeklyBudgetEuros == null
+                ? "border-amber-500 bg-amber-50"
+                : "border-stone-200 bg-white hover:border-amber-300"
+            )}
+          >
+            <p className="font-display text-base font-semibold text-stone-900">
+              Sin tope
+            </p>
+          </button>
+          {BUDGET_OPTIONS.map((euros) => (
+            <button
+              key={euros}
+              type="button"
+              onClick={() => setWeeklyBudgetEuros(euros)}
+              className={cn(
+                "rounded-xl border px-2 py-2.5 text-center transition",
+                weeklyBudgetEuros === euros
+                  ? "border-amber-500 bg-amber-50"
+                  : "border-stone-200 bg-white hover:border-amber-300"
+              )}
+            >
+              <p className="font-display text-lg font-semibold text-stone-900">
+                {euros}
+              </p>
+              <p className="text-[11px] text-stone-500">€</p>
             </button>
           ))}
         </div>

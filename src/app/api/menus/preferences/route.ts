@@ -25,6 +25,13 @@ export async function PUT(request: Request) {
     mealsPerWeek: z.number().int().min(1).max(21).default(14),
     extraNotes: z.string().optional().nullable(),
     weekdayMaxMins: z.number().int().min(10).max(90).default(25),
+    weeklyBudgetEuros: z
+      .number()
+      .int()
+      .min(20)
+      .max(500)
+      .optional()
+      .nullable(),
     equipment: z.array(z.string().trim().min(1)).max(20).default([]),
     prepMode: z.enum(["ninguna", "bases", "todo"]).default("bases"),
     newMealsPercent: z.number().int().min(0).max(100).default(30),
@@ -39,6 +46,7 @@ export async function PUT(request: Request) {
   const data = {
     ...parsed.data,
     batchCooking: parsed.data.prepMode !== "ninguna",
+    weeklyBudgetEuros: parsed.data.weeklyBudgetEuros ?? null,
   };
 
   const preference = await prisma.menuPreference.upsert({

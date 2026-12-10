@@ -153,6 +153,8 @@ model MenuPreference {
   extraNotes      String?
   /// Tiempo máximo (min) para cocinar un plato de lunes a viernes
   weekdayMaxMins  Int      @default(25)
+  /// Tope de gasto semanal en el súper (€). Null = sin límite
+  weeklyBudgetEuros Int?
   /// Aparatos disponibles (airfryer, horno, microondas…). Vacío = sin restricción
   equipment       String[] @default([])
   /// Preparar bases el domingo para montar platos rápidos entre semana
@@ -330,6 +332,8 @@ model HuchaDeposit {
   date          DateTime  @db.Date
   note          String?
   depositedById String    @db.Uuid
+  /// Ingreso conjunto de todos los miembros del hogar (se reparte a partes iguales)
+  isJoint       Boolean   @default(false)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
