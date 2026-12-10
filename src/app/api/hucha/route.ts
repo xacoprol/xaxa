@@ -24,9 +24,13 @@ export async function GET() {
     createdAt: d.createdAt,
     depositedById: d.depositedById,
     depositedByName: d.depositedBy.name,
+    isJoint: d.isJoint,
   }));
 
-  const { balance, byPerson } = computeHuchaBalance(rows);
+  const { balance, byPerson } = computeHuchaBalance(
+    rows,
+    ctx.members.map((m) => ({ id: m.userId, name: m.user.name }))
+  );
 
   return NextResponse.json({
     balance,
@@ -39,6 +43,7 @@ export async function GET() {
       note: d.note,
       createdAt: d.createdAt,
       depositedBy: d.depositedBy,
+      isJoint: d.isJoint,
     })),
   });
 }
@@ -52,6 +57,7 @@ export async function POST(request: Request) {
     date: z.string().min(1),
     note: z.string().optional().nullable(),
     depositedById: z.string().uuid().optional(),
+    isJoint: z.boolean().optional(),
   });
 
   const parsed = schema.safeParse(await request.json());
@@ -81,6 +87,7 @@ export async function POST(request: Request) {
       date: new Date(parsed.data.date),
       note: parsed.data.note?.trim() || null,
       depositedById,
+      isJoint: parsed.data.isJoint ?? false,
     },
     include: {
       depositedBy: { select: { id: true, name: true } },
@@ -97,6 +104,7 @@ export async function POST(request: Request) {
         note: deposit.note,
         createdAt: deposit.createdAt,
         depositedBy: deposit.depositedBy,
+        isJoint: deposit.isJoint,
       },
     },
     { status: 201 }

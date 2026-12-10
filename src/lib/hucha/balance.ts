@@ -4,10 +4,19 @@ export type HuchaRow = {
   createdAt: Date | string;
   depositedById: string;
   depositedByName: string;
+  isJoint?: boolean;
 };
 
-/** Saldo = suma de IN posteriores al último EMPTY (por createdAt). */
-export function computeHuchaBalance(rows: HuchaRow[]) {
+export type HuchaMember = { id: string; name: string };
+
+/**
+ * Saldo = suma de IN posteriores al último EMPTY (por createdAt).
+ * Los ingresos conjuntos se reparten a partes iguales entre los miembros.
+ */
+export function computeHuchaBalance(
+  rows: HuchaRow[],
+  members: HuchaMember[] = []
+) {
   const sorted = [...rows].sort(
     (a, b) =>
       new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
@@ -31,14 +40,18 @@ export function computeHuchaBalance(rows: HuchaRow[]) {
   ) / 100;
 
   const byPersonMap = new Map<string, { name: string; total: number }>();
+  const add = (id: string, name: string, amount: number) => {
+    const prev = byPersonMap.get(id);
+    if (prev) prev.total += amount;
+    else byPersonMap.set(id, { name, total: amount });
+  };
   for (const row of active) {
-    const prev = byPersonMap.get(row.depositedById);
-    if (prev) prev.total += row.amount;
-    else
-      byPersonMap.set(row.depositedById, {
-        name: row.depositedByName,
-        total: row.amount,
-      });
+    if (row.isJoint && members.length > 0) {
+      const share = row.amount / members.length;
+      for (const m of members) add(m.id, m.name, share);
+    } else {
+      add(row.depositedById, row.depositedByName, row.amount);
+    }
   }
 
   const byPerson = Array.from(byPersonMap.values())

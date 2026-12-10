@@ -26,6 +26,7 @@ type Deposit = {
   note: string | null;
   createdAt: string | Date;
   depositedBy: { id: string; name: string };
+  isJoint?: boolean;
 };
 
 type Spark = { id: number; sx: string; sy: string };
@@ -98,6 +99,8 @@ export function HuchaView({
   const [amountInput, setAmountInput] = useState("");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [depositedById, setDepositedById] = useState(currentUserId);
+  const [isJoint, setIsJoint] = useState(false);
+  const jointLabel = members.map((m) => m.name).join(" y ");
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
   const [emptying, setEmptying] = useState(false);
@@ -119,9 +122,11 @@ export function HuchaView({
           createdAt: d.createdAt,
           depositedById: d.depositedBy.id,
           depositedByName: d.depositedBy.name,
-        }))
+          isJoint: d.isJoint,
+        })),
+        members.map((m) => ({ id: m.userId, name: m.name }))
       ),
-    [deposits]
+    [deposits, members]
   );
 
   /** Conceptos ya usados (más recientes / frecuentes primero). */
@@ -206,7 +211,8 @@ export function HuchaView({
           amount,
           date,
           note: note.trim() || null,
-          depositedById,
+          depositedById: isJoint ? currentUserId : depositedById,
+          isJoint,
         }),
       });
       const data = await res.json();
@@ -220,6 +226,7 @@ export function HuchaView({
       setNote("");
       setDate(new Date().toISOString().slice(0, 10));
       setDepositedById(currentUserId);
+      setIsJoint(false);
       setShowForm(false);
       router.refresh();
     } catch {
@@ -439,7 +446,7 @@ export function HuchaView({
                         )}
                         {formatDate(d.date)}
                         {" · "}
-                        {d.depositedBy.name}
+                        {!isEmpty && d.isJoint ? jointLabel : d.depositedBy.name}
                         {isEmpty ? ` · ${formatCurrency(d.amount)}` : ""}
                       </p>
                     </div>
@@ -522,12 +529,16 @@ export function HuchaView({
                 <p className="text-sm font-medium text-stone-700">Quién</p>
                 <div className="flex flex-wrap gap-2">
                   {members.map((m) => {
-                    const active = depositedById === m.userId;
+                    const active = !isJoint && depositedById === m.userId;
                     return (
                       <button
                         key={m.userId}
                         type="button"
-                        onClick={() => setDepositedById(m.userId)}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setIsJoint(false);
+                          setDepositedById(m.userId);
+                        }}
                         className={cn(
                           "min-h-11 rounded-full px-4 text-sm font-semibold transition",
                           active
@@ -539,6 +550,21 @@ export function HuchaView({
                       </button>
                     );
                   })}
+                  {members.length > 1 && (
+                    <button
+                      type="button"
+                      aria-pressed={isJoint}
+                      onClick={() => setIsJoint(true)}
+                      className={cn(
+                        "min-h-11 rounded-full px-4 text-sm font-semibold transition",
+                        isJoint
+                          ? "bg-navy text-white shadow-sm"
+                          : "bg-stone-100 text-stone-600 active:bg-stone-200"
+                      )}
+                    >
+                      {members.length === 2 ? "Los dos" : "Todos"}
+                    </button>
+                  )}
                 </div>
               </div>
 

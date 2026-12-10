@@ -28,6 +28,7 @@ export default async function HuchaPage() {
         note: d.note,
         createdAt: d.createdAt.toISOString(),
         depositedBy: d.depositedBy,
+        isJoint: d.isJoint,
       }))}
     />
   );
